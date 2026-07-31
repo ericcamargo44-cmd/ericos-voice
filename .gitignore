@@ -28,3 +28,7 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Personal local data
+data/*.ndjson
+!data/.gitkeep
