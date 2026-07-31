@@ -1,23 +1,21 @@
 import "dotenv/config";
 
-import { randomUUID } from "node:crypto";
-import { appendFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import cors from "cors";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
+
+import {
+  getRecentProjects,
+  getRecentWorkouts,
+  saveProject,
+  saveWorkout,
+} from "./db/repository.js";
 
 const app = express();
 
 const port = Number(process.env.SERVER_PORT ?? 3001);
 const clientOrigin =
   process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
-
-const dataDirectory = fileURLToPath(
-  new URL("../../data/", import.meta.url),
-);
 
 const workoutSchema = z.object({
   summary: z.string().trim().min(1).max(3000),
@@ -30,8 +28,6 @@ const projectSchema = z.object({
   rawTranscript: z.string().trim().max(6000).optional(),
 });
 
-type StoredRecord = Record<string, unknown>;
-
 app.use(
   cors({
     origin: clientOrigin,
@@ -39,18 +35,6 @@ app.use(
 );
 
 app.use(express.json());
-
-async function appendNdjson(
-  filename: string,
-  record: StoredRecord,
-): Promise<void> {
-  await mkdir(dataDirectory, { recursive: true });
-
-  const filepath = join(dataDirectory, filename);
-  const line = `${JSON.stringify(record)}\n`;
-
-  await appendFile(filepath, line, "utf8");
-}
 
 function getIdleTimeoutSeconds(): number {
   const configuredValue = Number(
@@ -119,6 +103,7 @@ app.post(
             data.error?.message ??
             "OpenAI did not return a temporary client credential.",
         });
+
         return;
       }
 
@@ -164,7 +149,7 @@ app.get(
 
 app.post(
   "/api/logs/workouts",
-  async (request: Request, response: Response) => {
+  (request: Request, response: Response) => {
     const parsed = workoutSchema.safeParse(request.body);
 
     if (!parsed.success) {
@@ -172,18 +157,12 @@ app.post(
         error: "Invalid workout entry.",
         details: parsed.error.flatten(),
       });
+
       return;
     }
 
-    const record = {
-      id: randomUUID(),
-      timestamp: new Date().toISOString(),
-      source: "voice",
-      ...parsed.data,
-    };
-
     try {
-      await appendNdjson("workouts.ndjson", record);
+      const record = saveWorkout(parsed.data);
 
       response.status(201).json({
         saved: true,
@@ -199,9 +178,28 @@ app.post(
   },
 );
 
+app.get(
+  "/api/logs/workouts",
+  (_request: Request, response: Response) => {
+    try {
+      const records = getRecentWorkouts();
+
+      response.status(200).json({
+        records,
+      });
+    } catch (error) {
+      console.error("Workout retrieval failed:", error);
+
+      response.status(500).json({
+        error: "Unable to retrieve workouts.",
+      });
+    }
+  },
+);
+
 app.post(
   "/api/logs/projects",
-  async (request: Request, response: Response) => {
+  (request: Request, response: Response) => {
     const parsed = projectSchema.safeParse(request.body);
 
     if (!parsed.success) {
@@ -209,19 +207,12 @@ app.post(
         error: "Invalid project entry.",
         details: parsed.error.flatten(),
       });
+
       return;
     }
 
-    const record = {
-      id: randomUUID(),
-      timestamp: new Date().toISOString(),
-      status: "captured",
-      source: "voice",
-      ...parsed.data,
-    };
-
     try {
-      await appendNdjson("projects.ndjson", record);
+      const record = saveProject(parsed.data);
 
       response.status(201).json({
         saved: true,
@@ -232,6 +223,25 @@ app.post(
 
       response.status(500).json({
         error: "Unable to save the project entry.",
+      });
+    }
+  },
+);
+
+app.get(
+  "/api/logs/projects",
+  (_request: Request, response: Response) => {
+    try {
+      const records = getRecentProjects();
+
+      response.status(200).json({
+        records,
+      });
+    } catch (error) {
+      console.error("Project retrieval failed:", error);
+
+      response.status(500).json({
+        error: "Unable to retrieve projects.",
       });
     }
   },
