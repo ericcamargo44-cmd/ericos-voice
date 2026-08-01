@@ -3,13 +3,54 @@ import {
     sqliteTable,
     text,
   } from "drizzle-orm/sqlite-core";
-  
-  export const workouts = sqliteTable("workouts", {
+  export type WorkoutType =
+  | "push"
+  | "pull"
+  | "legs"
+  | "upper"
+  | "lower"
+  | "basketball"
+  | "cardio"
+  | "recovery"
+  | "mobility"
+  | "mixed"
+  | "other";
+
+export type WorkoutExercise = {
+  name: string;
+  sets?: number;
+  reps?: string;
+  weight?: number;
+  weightUnit?: "lb" | "kg";
+  notes?: string;
+};
+export const workouts = sqliteTable("workouts", {
     id: text("id").primaryKey(),
   
     performedAt: integer("performed_at", {
       mode: "timestamp_ms",
     }),
+  
+    workoutType: text("workout_type")
+      .$type<WorkoutType>()
+      .notNull()
+      .default("other"),
+  
+    durationMinutes: integer("duration_minutes"),
+  
+    basketballMinutes: integer("basketball_minutes"),
+  
+    exercises: text("exercises", {
+      mode: "json",
+    }).$type<WorkoutExercise[]>(),
+  
+    energyBefore: integer("energy_before"),
+  
+    energyAfter: integer("energy_after"),
+  
+    sorenessNotes: text("soreness_notes"),
+  
+    painNotes: text("pain_notes"),
   
     summary: text("summary").notNull(),
   

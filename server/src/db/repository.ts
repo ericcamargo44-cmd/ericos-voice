@@ -7,12 +7,22 @@ import {
     projects,
     toolRuns,
     workouts,
+    type WorkoutExercise,
+    type WorkoutType,
   } from "./schema.js";
 
-export type SaveWorkoutInput = {
-  summary: string;
-  rawTranscript?: string;
-};
+  export type SaveWorkoutInput = {
+    workoutType?: WorkoutType;
+    durationMinutes?: number;
+    basketballMinutes?: number;
+    exercises?: WorkoutExercise[];
+    energyBefore?: number;
+    energyAfter?: number;
+    sorenessNotes?: string;
+    painNotes?: string;
+    summary: string;
+    rawTranscript?: string;
+  };
 export type RecordToolRunInput = {
     id: string;
     toolName: string;
@@ -34,21 +44,29 @@ export type SaveProjectInput = {
 };
 
 export function saveWorkout(input: SaveWorkoutInput) {
-  const now = new Date();
-
-  const record: typeof workouts.$inferInsert = {
-    id: randomUUID(),
-    performedAt: now,
-    summary: input.summary,
-    rawTranscript: input.rawTranscript ?? null,
-    source: "voice",
-    createdAt: now,
-  };
-
-  db.insert(workouts).values(record).run();
-
-  return record;
-}
+    const now = new Date();
+  
+    const record: typeof workouts.$inferInsert = {
+      id: randomUUID(),
+      performedAt: now,
+      workoutType: input.workoutType ?? "other",
+      durationMinutes: input.durationMinutes ?? null,
+      basketballMinutes: input.basketballMinutes ?? null,
+      exercises: input.exercises ?? [],
+      energyBefore: input.energyBefore ?? null,
+      energyAfter: input.energyAfter ?? null,
+      sorenessNotes: input.sorenessNotes ?? null,
+      painNotes: input.painNotes ?? null,
+      summary: input.summary,
+      rawTranscript: input.rawTranscript ?? null,
+      source: "voice",
+      createdAt: now,
+    };
+  
+    db.insert(workouts).values(record).run();
+  
+    return record;
+  }
 
 export function saveProject(input: SaveProjectInput) {
   const now = new Date();

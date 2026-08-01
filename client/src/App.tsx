@@ -1,5 +1,4 @@
-import { useRef, useState } from "react";
-import {
+import { useEffect, useRef, useState } from "react";import {
   RealtimeAgent,
   RealtimeSession,
   tool,
@@ -52,7 +51,44 @@ type ToolExecutionResponse<T> = {
   approvalRequired: boolean;
   result: T;
 };
+type WorkoutType =
+  | "push"
+  | "pull"
+  | "legs"
+  | "upper"
+  | "lower"
+  | "basketball"
+  | "cardio"
+  | "recovery"
+  | "mobility"
+  | "mixed"
+  | "other";
 
+type WorkoutExercise = {
+  name: string;
+  sets?: number;
+  reps?: string;
+  weight?: number;
+  weightUnit?: "lb" | "kg";
+  notes?: string;
+};
+
+type WorkoutRecord = {
+  id: string;
+  performedAt: string | null;
+  workoutType: WorkoutType;
+  durationMinutes: number | null;
+  basketballMinutes: number | null;
+  exercises: WorkoutExercise[] | null;
+  energyBefore: number | null;
+  energyAfter: number | null;
+  sorenessNotes: string | null;
+  painNotes: string | null;
+  summary: string;
+  rawTranscript: string | null;
+  source: string;
+  createdAt: string;
+};
 async function readJsonResponse<T>(
   response: Response,
 ): Promise<T> {
@@ -179,6 +215,11 @@ function App() {
     useState<ConnectionStatus>("Disconnected");
   const [activeSkill, setActiveSkill] =
     useState<SkillName>("General");
+    const [recentWorkouts, setRecentWorkouts] =
+  useState<WorkoutRecord[]>([]);
+
+const [workoutsLoading, setWorkoutsLoading] =
+  useState(false);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [noticeMessage, setNoticeMessage] = useState("");
@@ -223,7 +264,27 @@ function App() {
       );
     }, idleTimeoutMsRef.current);
   }
-
+  async function loadRecentWorkouts() {
+    setWorkoutsLoading(true);
+  
+    try {
+      const workouts = await callTool<WorkoutRecord[]>(
+        "get_recent_workouts",
+        {
+          limit: 5,
+        },
+      );
+  
+      setRecentWorkouts(workouts);
+    } catch (error) {
+      console.error("Unable to load recent workouts:", error);
+    } finally {
+      setWorkoutsLoading(false);
+    }
+  }
+  useEffect(() => {
+    void loadRecentWorkouts();
+  }, []);
   async function startConversation() {
     if (sessionRef.current) {
       return;
@@ -283,35 +344,163 @@ function App() {
         name: "save_workout_checkin",
         description:
           'Use this tool exactly once when Eric explicitly says "workout check-in," asks to log a workout, or reports a workout and asks for it to be recorded.',
-        parameters: z.object({
-          summary: z
-            .string()
-            .describe(
-              "A concise, factual summary of the workout. Do not invent sets, reps, duration, pain, or exercises.",
-            ),
-          rawTranscript: z
-            .string()
-            .describe(
-              "Eric's original workout report as accurately as possible.",
-            ),
-        }),
-        async execute({ summary, rawTranscript }) {
-          setActiveSkill("Workout Coach");
-          resetIdleTimer();
-
-          const result = await callTool<{
-            id: string;
-            summary: string;
-          }>("save_workout", {
+          parameters: z.object({
+            workoutType: z
+              .enum([
+                "push",
+                "pull",
+                "legs",
+                "upper",
+                "lower",
+                "basketball",
+                "cardio",
+                "recovery",
+                "mobility",
+                "mixed",
+                "other",
+              ])
+              .describe(
+                "The best matching workout category. Use mixed when the workout combines categories such as basketball and strength training.",
+              ),
+          
+            durationMinutes: z
+              .number()
+              .int()
+              .min(1)
+              .max(600)
+              .optional()
+              .describe(
+                "Total workout duration only when Eric states or clearly estimates it.",
+              ),
+          
+            basketballMinutes: z
+              .number()
+              .int()
+              .min(1)
+              .max(600)
+              .optional()
+              .describe(
+                "Basketball duration only when Eric states or clearly estimates it.",
+              ),
+          
+            exercises: z
+              .array(
+                z.object({
+                  name: z.string(),
+          
+                  sets: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .optional(),
+          
+                  reps: z
+                    .string()
+                    .optional(),
+          
+                  weight: z
+                    .number()
+                    .min(0)
+                    .optional(),
+          
+                  weightUnit: z
+                    .enum(["lb", "kg"])
+                    .optional(),
+          
+                  notes: z
+                    .string()
+                    .optional(),
+                }),
+              )
+              .describe(
+                "Every strength, mobility, recovery, or cardio exercise Eric explicitly reports.",
+              ),
+          
+            energyBefore: z
+              .number()
+              .int()
+              .min(1)
+              .max(10)
+              .optional(),
+          
+            energyAfter: z
+              .number()
+              .int()
+              .min(1)
+              .max(10)
+              .optional(),
+          
+            sorenessNotes: z
+              .string()
+              .optional()
+              .describe(
+                "Any fatigue, stiffness, or muscle soreness Eric reports.",
+              ),
+          
+            painNotes: z
+              .string()
+              .optional()
+              .describe(
+                "Any joint pain, injury symptom, or explicit statement that a previously problematic area felt fine.",
+              ),
+          
+            summary: z
+              .string()
+              .describe(
+                "A concise factual summary. Do not invent sets, reps, weight, duration, energy, pain, or exercises.",
+              ),
+          
+            rawTranscript: z
+              .string()
+              .describe(
+                "Eric's original workout report as accurately as possible.",
+              ),
+          }),
+          async execute({
+            workoutType,
+            durationMinutes,
+            basketballMinutes,
+            exercises,
+            energyBefore,
+            energyAfter,
+            sorenessNotes,
+            painNotes,
             summary,
             rawTranscript,
-          });
+          }) {
+            setActiveSkill("Workout Coach");
+            resetIdleTimer();
           
-          return [
-            "The workout was saved successfully.",
-            `Saved summary: ${result.summary}`,
-          ].join(" ");
-        },
+            const result = await callTool<WorkoutRecord>(
+              "save_workout",
+              {
+                workoutType,
+                durationMinutes,
+                basketballMinutes,
+                exercises,
+                energyBefore,
+                energyAfter,
+                sorenessNotes,
+                painNotes,
+                summary,
+                rawTranscript,
+              },
+            );
+          
+            setRecentWorkouts((current) => [
+              result,
+              ...current.filter(
+                (workout) => workout.id !== result.id,
+              ),
+            ].slice(0, 5));
+          
+            return [
+              "The workout was saved successfully.",
+              `Workout type: ${result.workoutType}.`,
+              `Saved summary: ${result.summary}`,
+            ].join(" ");
+          },
+          
       });
 
       const createProjectTool = tool({
@@ -356,6 +545,40 @@ function App() {
           ].join(" ");
         },
       });
+      const getRecentWorkoutsTool = tool({
+        name: "get_recent_workouts",
+      
+        description:
+          "Use this tool when Eric asks what he did recently, what his last workout was, or asks for recent workout history.",
+      
+        parameters: z.object({
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(10)
+            .optional()
+            .describe(
+              "How many recent workouts to retrieve. Use 3 unless Eric requests another amount.",
+            ),
+        }),
+      
+        async execute({ limit }) {
+          setActiveSkill("Workout Coach");
+          resetIdleTimer();
+      
+          const workouts = await callTool<WorkoutRecord[]>(
+            "get_recent_workouts",
+            {
+              limit: limit ?? 3,
+            },
+          );
+      
+          setRecentWorkouts(workouts.slice(0, 5));
+      
+          return JSON.stringify(workouts);
+        },
+      });
 
       const agent = new RealtimeAgent({
         name: "EricOS",
@@ -374,6 +597,7 @@ ROUTING RULES
 - If Eric explicitly says "workout check-in," asks to log his workout, or asks to record a workout report, call save_workout_checkin exactly once before confirming that it was saved.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
+- If Eric asks about his last workout, recent workouts, or what he has done lately, call get_recent_workouts before answering.
 
 MORNING BRIEFING
 - Clearly mention that Google Calendar is not connected yet.
@@ -381,9 +605,14 @@ MORNING BRIEFING
 - Finish with one suggested first action.
 
 WORKOUT CHECK-INS
-- Preserve the exercises, durations, energy, soreness, and pain details Eric actually states.
+- Preserve every exercise, duration, basketball duration, energy rating, soreness note, and pain detail Eric actually states.
 - Do not invent missing numbers.
+- Use "mixed" when Eric combines basketball, cardio, mobility, or recovery work with strength training.
+- If Eric states a body area felt fine, preserve that as a pain-status note rather than treating it as missing information.
+- Do not assume the total workout duration equals basketball duration unless Eric says that.
+- Store rep ranges such as "8-10" as text.
 - After saving, briefly summarize what was recorded.
+- When retrieving prior workouts, state that the information comes from EricOS's saved local workout history.
 
 PROJECT CAPTURE
 - Choose a short project name.
@@ -396,6 +625,7 @@ External actions are not enabled yet.
         tools: [
           morningBriefingTool,
           saveWorkoutTool,
+          getRecentWorkoutsTool,
           createProjectTool,
         ],
       });
@@ -600,7 +830,114 @@ External actions are not enabled yet.
         {errorMessage && (
           <div className="error-message">{errorMessage}</div>
         )}
+        <section className="workout-dashboard">
+  <div className="section-heading">
+    <div>
+      <p className="eyebrow">Workout Coach</p>
+      <h2>Recent workouts</h2>
+    </div>
 
+    <button
+      className="secondary-button compact-button"
+      type="button"
+      onClick={() => void loadRecentWorkouts()}
+      disabled={workoutsLoading}
+    >
+      {workoutsLoading ? "Loading..." : "Refresh"}
+    </button>
+  </div>
+
+  {recentWorkouts.length === 0 ? (
+    <p className="empty-message">
+      No workouts have been recorded yet.
+    </p>
+  ) : (
+    <div className="workout-list">
+      {recentWorkouts.map((workout) => (
+        <article
+          className="workout-card"
+          key={workout.id}
+        >
+          <div className="workout-card-header">
+            <strong>
+              {workout.workoutType.replace("-", " ")}
+            </strong>
+
+            <span>
+              {new Date(
+                workout.performedAt ??
+                  workout.createdAt,
+              ).toLocaleDateString()}
+            </span>
+          </div>
+
+          <p>{workout.summary}</p>
+
+          <div className="workout-metadata">
+            {workout.durationMinutes && (
+              <span>
+                Total: {workout.durationMinutes} min
+              </span>
+            )}
+
+            {workout.basketballMinutes && (
+              <span>
+                Basketball:{" "}
+                {workout.basketballMinutes} min
+              </span>
+            )}
+
+            {workout.energyAfter && (
+              <span>
+                Energy after:{" "}
+                {workout.energyAfter}/10
+              </span>
+            )}
+          </div>
+
+          {workout.exercises &&
+            workout.exercises.length > 0 && (
+              <p className="workout-detail">
+                Exercises:{" "}
+                {workout.exercises
+                  .map((exercise) => {
+                    const details = [
+                      exercise.sets
+                        ? `${exercise.sets} sets`
+                        : "",
+                      exercise.reps
+                        ? `${exercise.reps} reps`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" × ");
+
+                    return details
+                      ? `${exercise.name} (${details})`
+                      : exercise.name;
+                  })
+                  .join(", ")}
+              </p>
+            )}
+
+          {workout.sorenessNotes && (
+            <p className="workout-detail">
+              <strong>Soreness:</strong>{" "}
+              {workout.sorenessNotes}
+            </p>
+          )}
+
+          {workout.painNotes && (
+            <p className="workout-detail">
+              <strong>Pain/status:</strong>{" "}
+              {workout.painNotes}
+            </p>
+          )}
+        </article>
+      ))}
+    </div>
+  )}
+</section>
         <section className="transcript">
           <h2>Transcript</h2>
 
@@ -633,3 +970,4 @@ External actions are not enabled yet.
 }
 
 export default App;
+

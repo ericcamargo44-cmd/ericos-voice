@@ -22,15 +22,114 @@ export type ToolDefinition = {
 
 const emptyInputSchema = z.object({}).strict();
 
-const workoutInputSchema = z.object({
-  summary: z.string().trim().min(1).max(3000),
-
-  rawTranscript: z
-    .string()
-    .trim()
-    .max(6000)
-    .optional(),
-});
+const workoutTypeSchema = z.enum([
+    "push",
+    "pull",
+    "legs",
+    "upper",
+    "lower",
+    "basketball",
+    "cardio",
+    "recovery",
+    "mobility",
+    "mixed",
+    "other",
+  ]);
+  
+  const workoutExerciseSchema = z.object({
+    name: z.string().trim().min(1).max(200),
+  
+    sets: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional(),
+  
+    reps: z
+      .string()
+      .trim()
+      .min(1)
+      .max(50)
+      .optional(),
+  
+    weight: z
+      .number()
+      .min(0)
+      .max(2000)
+      .optional(),
+  
+    weightUnit: z
+      .enum(["lb", "kg"])
+      .optional(),
+  
+    notes: z
+      .string()
+      .trim()
+      .max(500)
+      .optional(),
+  });
+  
+  const workoutInputSchema = z.object({
+    workoutType: workoutTypeSchema.default("other"),
+  
+    durationMinutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(600)
+      .optional(),
+  
+    basketballMinutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(600)
+      .optional(),
+  
+    exercises: z
+      .array(workoutExerciseSchema)
+      .max(50)
+      .default([]),
+  
+    energyBefore: z
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .optional(),
+  
+    energyAfter: z
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .optional(),
+  
+    sorenessNotes: z
+      .string()
+      .trim()
+      .max(2000)
+      .optional(),
+  
+    painNotes: z
+      .string()
+      .trim()
+      .max(2000)
+      .optional(),
+  
+    summary: z
+      .string()
+      .trim()
+      .min(1)
+      .max(3000),
+  
+    rawTranscript: z
+      .string()
+      .trim()
+      .max(6000)
+      .optional(),
+  });
 
 const projectInputSchema = z.object({
   name: z.string().trim().min(1).max(200),
