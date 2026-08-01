@@ -3,13 +3,30 @@ import { randomUUID } from "node:crypto";
 import { desc } from "drizzle-orm";
 
 import { db } from "./client.js";
-import { projects, workouts } from "./schema.js";
+import {
+    projects,
+    toolRuns,
+    workouts,
+  } from "./schema.js";
 
 export type SaveWorkoutInput = {
   summary: string;
   rawTranscript?: string;
 };
-
+export type RecordToolRunInput = {
+    id: string;
+    toolName: string;
+    access: "read" | "write";
+    approvalRequired: boolean;
+    source: string;
+    status: "success" | "error";
+    inputJson: string;
+    outputJson?: string;
+    errorMessage?: string;
+    durationMs: number;
+    startedAt: Date;
+    completedAt: Date;
+  };
 export type SaveProjectInput = {
   name: string;
   objective: string;
@@ -71,3 +88,34 @@ export function getRecentProjects(limit = 20) {
     .limit(limit)
     .all();
 }
+export function recordToolRun(
+    input: RecordToolRunInput,
+  ) {
+    const record: typeof toolRuns.$inferInsert = {
+      id: input.id,
+      toolName: input.toolName,
+      access: input.access,
+      approvalRequired: input.approvalRequired,
+      source: input.source,
+      status: input.status,
+      inputJson: input.inputJson,
+      outputJson: input.outputJson ?? null,
+      errorMessage: input.errorMessage ?? null,
+      durationMs: input.durationMs,
+      startedAt: input.startedAt,
+      completedAt: input.completedAt,
+    };
+  
+    db.insert(toolRuns).values(record).run();
+  
+    return record;
+  }
+  
+  export function getRecentToolRuns(limit = 50) {
+    return db
+      .select()
+      .from(toolRuns)
+      .orderBy(desc(toolRuns.startedAt))
+      .limit(limit)
+      .all();
+  }

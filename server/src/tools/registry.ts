@@ -1,0 +1,189 @@
+import { z } from "zod";
+
+import {
+  getRecentProjects,
+  getRecentWorkouts,
+  saveProject,
+  saveWorkout,
+} from "../db/repository.js";
+
+export type ToolAccess = "read" | "write";
+
+export type ToolDefinition = {
+  name: string;
+  description: string;
+  access: ToolAccess;
+  approvalRequired: boolean;
+  inputSchema: z.ZodType;
+  execute: (
+    input: unknown,
+  ) => unknown | Promise<unknown>;
+};
+
+const emptyInputSchema = z.object({}).strict();
+
+const workoutInputSchema = z.object({
+  summary: z.string().trim().min(1).max(3000),
+
+  rawTranscript: z
+    .string()
+    .trim()
+    .max(6000)
+    .optional(),
+});
+
+const projectInputSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+
+  objective: z
+    .string()
+    .trim()
+    .min(1)
+    .max(3000),
+
+  rawTranscript: z
+    .string()
+    .trim()
+    .max(6000)
+    .optional(),
+});
+
+const recentRecordsInputSchema = z.object({
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+const toolRegistry: Record<string, ToolDefinition> = {
+  get_today_context: {
+    name: "get_today_context",
+
+    description:
+      "Get today's date and temporary EricOS priorities.",
+
+    access: "read",
+
+    approvalRequired: false,
+
+    inputSchema: emptyInputSchema,
+
+    execute: () => {
+      const formattedDate = new Intl.DateTimeFormat(
+        "en-US",
+        {
+          timeZone: "America/New_York",
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        },
+      ).format(new Date());
+
+      return {
+        date: formattedDate,
+
+        calendarConnected: false,
+
+        priorities: [
+          "Handle your most important work responsibility.",
+          "Choose either your planned workout or a recovery session.",
+          "Move EricOS forward by one defined milestone.",
+        ],
+
+        note:
+          "Google Calendar is not connected yet, so calendar events are not included.",
+      };
+    },
+  },
+
+  save_workout: {
+    name: "save_workout",
+
+    description:
+      "Save one workout check-in to the local EricOS database.",
+
+    access: "write",
+
+    approvalRequired: false,
+
+    inputSchema: workoutInputSchema,
+
+    execute: (input) => {
+      const parsedInput = workoutInputSchema.parse(input);
+
+      return saveWorkout(parsedInput);
+    },
+  },
+
+  get_recent_workouts: {
+    name: "get_recent_workouts",
+
+    description:
+      "Retrieve the most recently recorded workouts.",
+
+    access: "read",
+
+    approvalRequired: false,
+
+    inputSchema: recentRecordsInputSchema,
+
+    execute: (input) => {
+      const parsedInput =
+        recentRecordsInputSchema.parse(input);
+
+      return getRecentWorkouts(parsedInput.limit);
+    },
+  },
+
+  create_project: {
+    name: "create_project",
+
+    description:
+      "Create one local EricOS project record.",
+
+    access: "write",
+
+    approvalRequired: false,
+
+    inputSchema: projectInputSchema,
+
+    execute: (input) => {
+      const parsedInput = projectInputSchema.parse(input);
+
+      return saveProject(parsedInput);
+    },
+  },
+
+  get_recent_projects: {
+    name: "get_recent_projects",
+
+    description:
+      "Retrieve the most recently created projects.",
+
+    access: "read",
+
+    approvalRequired: false,
+
+    inputSchema: recentRecordsInputSchema,
+
+    execute: (input) => {
+      const parsedInput =
+        recentRecordsInputSchema.parse(input);
+
+      return getRecentProjects(parsedInput.limit);
+    },
+  },
+};
+
+export function getRegisteredTool(
+  toolName: string,
+): ToolDefinition | undefined {
+  return toolRegistry[toolName];
+}
+
+export function listRegisteredTools() {
+  return Object.values(toolRegistry).map((definition) => ({
+    name: definition.name,
+    description: definition.description,
+    access: definition.access,
+    approvalRequired: definition.approvalRequired,
+  }));
+}

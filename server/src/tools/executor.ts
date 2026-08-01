@@ -1,0 +1,132 @@
+import { randomUUID } from "node:crypto";
+
+import { z } from "zod";
+
+import { recordToolRun } from "../db/repository.js";
+import {
+  getRegisteredTool,
+  type ToolAccess,
+} from "./registry.js";
+
+export class ToolNotFoundError extends Error {
+  constructor(toolName: string) {
+    super(`Unknown tool: ${toolName}`);
+    this.name = "ToolNotFoundError";
+  }
+}
+
+export class ToolValidationError extends Error {
+  readonly details: unknown;
+
+  constructor(details: unknown) {
+    super("The tool input was invalid.");
+    this.name = "ToolValidationError";
+    this.details = details;
+  }
+}
+
+export type ExecutedToolResult = {
+  tool: string;
+  access: ToolAccess;
+  approvalRequired: boolean;
+  result: unknown;
+};
+
+function serializeForAudit(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return JSON.stringify({
+      serializationError: true,
+    });
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return "An unknown tool error occurred.";
+}
+
+export async function executeRegisteredTool(
+  toolName: string,
+  rawInput: unknown,
+  source = "voice",
+): Promise<ExecutedToolResult> {
+  const definition = getRegisteredTool(toolName);
+
+  if (!definition) {
+    throw new ToolNotFoundError(toolName);
+  }
+
+  const parsedInput =
+    definition.inputSchema.safeParse(rawInput);
+
+  if (!parsedInput.success) {
+    throw new ToolValidationError(
+      z.treeifyError(parsedInput.error),
+    );
+  }
+
+  const runId = randomUUID();
+  const startedAt = new Date();
+  const startedTime = performance.now();
+
+  try {
+    const result = await definition.execute(
+      parsedInput.data,
+    );
+
+    const completedAt = new Date();
+    const durationMs = Math.round(
+      performance.now() - startedTime,
+    );
+
+    recordToolRun({
+      id: runId,
+      toolName: definition.name,
+      access: definition.access,
+      approvalRequired:
+        definition.approvalRequired,
+      source,
+      status: "success",
+      inputJson: serializeForAudit(parsedInput.data),
+      outputJson: serializeForAudit(result),
+      durationMs,
+      startedAt,
+      completedAt,
+    });
+
+    return {
+      tool: definition.name,
+      access: definition.access,
+      approvalRequired:
+        definition.approvalRequired,
+      result,
+    };
+  } catch (error) {
+    const completedAt = new Date();
+    const durationMs = Math.round(
+      performance.now() - startedTime,
+    );
+
+    recordToolRun({
+      id: runId,
+      toolName: definition.name,
+      access: definition.access,
+      approvalRequired:
+        definition.approvalRequired,
+      source,
+      status: "error",
+      inputJson: serializeForAudit(parsedInput.data),
+      errorMessage: getErrorMessage(error),
+      durationMs,
+      startedAt,
+      completedAt,
+    });
+
+    throw error;
+  }
+}

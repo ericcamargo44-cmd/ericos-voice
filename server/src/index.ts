@@ -5,12 +5,22 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 
 import {
-  getRecentProjects,
-  getRecentWorkouts,
-  saveProject,
-  saveWorkout,
-} from "./db/repository.js";
+    getRecentProjects,
+    getRecentToolRuns,
+    getRecentWorkouts,
+    saveProject,
+    saveWorkout,
+  } from "./db/repository.js";
 
+import {
+  executeRegisteredTool,
+  ToolNotFoundError,
+  ToolValidationError,
+} from "./tools/executor.js";
+
+import {
+  listRegisteredTools,
+} from "./tools/registry.js";
 const app = express();
 
 const port = Number(process.env.SERVER_PORT ?? 3001);
@@ -246,7 +256,83 @@ app.get(
     }
   },
 );
-
+app.get(
+    "/api/tools",
+    (_request: Request, response: Response) => {
+      response.status(200).json({
+        tools: listRegisteredTools(),
+      });
+    },
+  );
+  
+  app.post(
+  "/api/tools/:toolName",
+  async (
+    request: Request<{ toolName: string }>,
+    response: Response,
+  ) => {
+    const { toolName } = request.params;
+  
+      try {
+        const execution = await executeRegisteredTool(
+          toolName,
+          request.body,
+          "voice",
+        );
+  
+        response.status(200).json({
+          ok: true,
+          ...execution,
+        });
+      } catch (error) {
+        if (error instanceof ToolNotFoundError) {
+          response.status(404).json({
+            error: error.message,
+          });
+  
+          return;
+        }
+  
+        if (error instanceof ToolValidationError) {
+          response.status(400).json({
+            error: error.message,
+            details: error.details,
+          });
+  
+          return;
+        }
+  
+        console.error(
+          `Tool execution failed: ${toolName}`,
+          error,
+        );
+  
+        response.status(500).json({
+          error: "The requested tool failed.",
+        });
+      }
+    },
+  );
+  
+  app.get(
+    "/api/tool-runs",
+    (_request: Request, response: Response) => {
+      try {
+        response.status(200).json({
+          records: getRecentToolRuns(),
+        });
+      } catch (error) {
+        console.error(
+          "Tool-run retrieval failed:",
+          error,
+        );
+  
+        response.status(500).json({
+          error: "Unable to retrieve tool runs.",
+        });
+      }
+    },
+  );
 app.listen(port, () => {
   console.log(`EricOS server running at http://localhost:${port}`);
 });

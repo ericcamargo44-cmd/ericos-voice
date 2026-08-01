@@ -45,21 +45,12 @@ type BriefingResponse = {
   note: string;
 };
 
-type SavedWorkoutResponse = {
-  saved: boolean;
-  record: {
-    id: string;
-    summary: string;
-  };
-};
-
-type SavedProjectResponse = {
-  saved: boolean;
-  record: {
-    id: string;
-    name: string;
-    objective: string;
-  };
+type ToolExecutionResponse<T> = {
+  ok: boolean;
+  tool: string;
+  access: "read" | "write";
+  approvalRequired: boolean;
+  result: T;
 };
 
 async function readJsonResponse<T>(
@@ -91,6 +82,18 @@ async function postJson<T>(
   });
 
   return readJsonResponse<T>(response);
+}
+async function callTool<T>(
+  toolName: string,
+  input: Record<string, unknown>,
+): Promise<T> {
+  const execution =
+    await postJson<ToolExecutionResponse<T>>(
+      `/api/tools/${toolName}`,
+      input,
+    );
+
+  return execution.result;
 }
 
 function convertHistoryItem(
@@ -266,16 +269,12 @@ function App() {
         async execute() {
           setActiveSkill("Morning Briefing");
           resetIdleTimer();
-
-          const briefingResponse = await fetch(
-            `${API_BASE_URL}/api/briefing/today`,
+        
+          const briefing = await callTool<BriefingResponse>(
+            "get_today_context",
+            {},
           );
-
-          const briefing =
-            await readJsonResponse<BriefingResponse>(
-              briefingResponse,
-            );
-
+        
           return JSON.stringify(briefing);
         },
       });
@@ -300,18 +299,17 @@ function App() {
           setActiveSkill("Workout Coach");
           resetIdleTimer();
 
-          const result =
-            await postJson<SavedWorkoutResponse>(
-              "/api/logs/workouts",
-              {
-                summary,
-                rawTranscript,
-              },
-            );
-
+          const result = await callTool<{
+            id: string;
+            summary: string;
+          }>("save_workout", {
+            summary,
+            rawTranscript,
+          });
+          
           return [
             "The workout was saved successfully.",
-            `Saved summary: ${result.record.summary}`,
+            `Saved summary: ${result.summary}`,
           ].join(" ");
         },
       });
@@ -341,20 +339,20 @@ function App() {
           setActiveSkill("Project Manager");
           resetIdleTimer();
 
-          const result =
-            await postJson<SavedProjectResponse>(
-              "/api/logs/projects",
-              {
-                name,
-                objective,
-                rawTranscript,
-              },
-            );
-
+          const result = await callTool<{
+            id: string;
+            name: string;
+            objective: string;
+          }>("create_project", {
+            name,
+            objective,
+            rawTranscript,
+          });
+          
           return [
             "The project was captured successfully.",
-            `Project name: ${result.record.name}.`,
-            `Objective: ${result.record.objective}`,
+            `Project name: ${result.name}.`,
+            `Objective: ${result.objective}`,
           ].join(" ");
         },
       });
