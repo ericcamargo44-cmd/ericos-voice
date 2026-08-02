@@ -32,3 +32,8 @@ Thumbs.db
 # Personal local data
 data/*.ndjson
 !data/.gitkeep
+
+# Local Python wake-word environment
+wake/.venv/
+wake/__pycache__/
+wake/**/*.pyc

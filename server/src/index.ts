@@ -1,7 +1,10 @@
 import "dotenv/config";
 
 import cors from "cors";
-import express, { type Request, type Response } from "express";
+import express, {
+    type Request,
+    type Response,
+  } from "express";
 import { z } from "zod";
 
 import {
@@ -11,6 +14,12 @@ import {
     saveProject,
     saveWorkout,
   } from "./db/repository.js";
+
+  import {
+    OpenWakeWordService,
+    type WakeDetectedEvent,
+    type WakeStatus,
+  } from "./wake/openWakeWordService.js";
 
 import {
   executeRegisteredTool,
@@ -22,7 +31,79 @@ import {
   listRegisteredTools,
 } from "./tools/registry.js";
 const app = express();
+const wakeWordService =
+  new OpenWakeWordService();
 
+const wakeEventClients =
+  new Set<Response>();
+
+function sendServerEvent(
+  response: Response,
+  eventName: string,
+  data: unknown,
+) {
+  response.write(
+    `event: ${eventName}\n`,
+  );
+
+  response.write(
+    `data: ${JSON.stringify(data)}\n\n`,
+  );
+}
+
+function broadcastWakeEvent(
+  eventName: string,
+  data: unknown,
+) {
+  for (
+    const client of wakeEventClients
+  ) {
+    sendServerEvent(
+      client,
+      eventName,
+      data,
+    );
+  }
+}
+
+wakeWordService.on(
+  "wake_status",
+  (status: WakeStatus) => {
+    broadcastWakeEvent(
+      "wake_status",
+      status,
+    );
+  },
+);
+
+wakeWordService.on(
+  "wake_detected",
+  (event: WakeDetectedEvent) => {
+    console.log(
+      `Wake phrase detected with score ${event.score.toFixed(3)}.`,
+    );
+
+    broadcastWakeEvent(
+      "wake_detected",
+      event,
+    );
+  },
+);
+
+wakeWordService.on(
+  "wake_error",
+  (event: { message: string }) => {
+    console.error(
+      "Wake listener error:",
+      event.message,
+    );
+
+    broadcastWakeEvent(
+      "wake_error",
+      event,
+    );
+  },
+);
 const port = Number(process.env.SERVER_PORT ?? 3001);
 const clientOrigin =
   process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
@@ -333,6 +414,121 @@ app.get(
       }
     },
   );
+
+  app.get(
+  "/api/wake/status",
+  (
+    _request: Request,
+    response: Response,
+  ) => {
+    response.status(200).json(
+      wakeWordService.getStatus(),
+    );
+  },
+);
+
+app.post(
+  "/api/wake/start",
+  (
+    _request: Request,
+    response: Response,
+  ) => {
+    try {
+      const status =
+        wakeWordService.start();
+
+      response.status(200).json(
+        status,
+      );
+    } catch (error) {
+      console.error(
+        "Unable to start wake listener:",
+        error,
+      );
+
+      response.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to start wake listener.",
+      });
+    }
+  },
+);
+
+app.post(
+  "/api/wake/pause",
+  (
+    _request: Request,
+    response: Response,
+  ) => {
+    const status =
+      wakeWordService.pause();
+
+    response.status(200).json(
+      status,
+    );
+  },
+);
+
+app.get(
+  "/api/wake/events",
+  (
+    request: Request,
+    response: Response,
+  ) => {
+    response.setHeader(
+      "Content-Type",
+      "text/event-stream",
+    );
+
+    response.setHeader(
+      "Cache-Control",
+      "no-cache",
+    );
+
+    response.setHeader(
+      "Connection",
+      "keep-alive",
+    );
+
+    response.flushHeaders();
+
+    wakeEventClients.add(response);
+
+    sendServerEvent(
+      response,
+      "wake_status",
+      wakeWordService.getStatus(),
+    );
+
+    const keepAlive =
+      setInterval(() => {
+        response.write(
+          ": keep-alive\n\n",
+        );
+      }, 25_000);
+
+    request.on("close", () => {
+      clearInterval(keepAlive);
+      wakeEventClients.delete(response);
+    });
+  },
+);
 app.listen(port, () => {
   console.log(`EricOS server running at http://localhost:${port}`);
 });
+
+function releaseWakeWordService() {
+    wakeWordService.release();
+  }
+  
+  process.on(
+    "SIGINT",
+    releaseWakeWordService,
+  );
+  
+  process.on(
+    "SIGTERM",
+    releaseWakeWordService,
+  );

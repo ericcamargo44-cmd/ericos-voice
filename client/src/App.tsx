@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";import {
+import { useEffect, useRef, useState } from "react";
+import {
   RealtimeAgent,
   RealtimeSession,
   tool,
@@ -17,6 +18,23 @@ type ConnectionStatus =
   | "Thinking"
   | "Speaking"
   | "Error";
+  type WakeListenerState =
+  | "unconfigured"
+  | "paused"
+  | "starting"
+  | "listening"
+  | "error";
+
+type WakeStatusResponse = {
+  state: WakeListenerState;
+  configured: boolean;
+  phrase: "hey_jarvis";
+  deviceIndex: number;
+  threshold: number;
+  lastDetectionAt: string | null;
+  lastScore: number | null;
+  lastError: string | null;
+};
 
 type SkillName =
   | "General"
@@ -238,7 +256,35 @@ function App() {
   const lastRoutedUserMessageRef = useRef<string | null>(null);
   const [activeProjects, setActiveProjects] =
   useState<ProjectRecord[]>([]);
+  const wakeEventsRef =
+  useRef<EventSource | null>(null);
 
+const wakeAudioContextRef =
+  useRef<AudioContext | null>(null);
+
+const handsFreeArmedRef =
+  useRef(false);
+
+const wakeResumeInFlightRef =
+  useRef(false);
+
+  const [
+    handsFreeArmed,
+    setHandsFreeArmed,
+  ] = useState(false);
+  
+  const [
+    wakeListenerState,
+    setWakeListenerState,
+  ] =
+    useState<WakeListenerState>(
+      "paused",
+    );
+  
+  const [
+    wakeErrorMessage,
+    setWakeErrorMessage,
+  ] = useState("");
 const [projectsLoading, setProjectsLoading] =
   useState(false);
   const [status, setStatus] =
@@ -340,6 +386,48 @@ const [workoutsLoading, setWorkoutsLoading] =
     void loadActiveProjects();
   }, []);
 
+  useEffect(() => {
+    const conversationIsClosed =
+      status === "Disconnected" ||
+      status === "Error";
+  
+    const wakeListenerNeedsRestart =
+      wakeListenerState === "paused" ||
+      wakeListenerState === "error";
+  
+    if (
+      !handsFreeArmed ||
+      !conversationIsClosed ||
+      !wakeListenerNeedsRestart ||
+      sessionRef.current
+    ) {
+      return;
+    }
+  
+    const restartTimer = window.setTimeout(() => {
+      void resumeWakeListener();
+    }, 250);
+  
+    return () => {
+      window.clearTimeout(restartTimer);
+    };
+  }, [
+    handsFreeArmed,
+    status,
+    wakeListenerState,
+  ]);
+  useEffect(() => {
+    return () => {
+      handsFreeArmedRef.current = false;
+  
+      wakeEventsRef.current?.close();
+      wakeEventsRef.current = null;
+  
+      void pauseWakeListener();
+  
+      void wakeAudioContextRef.current?.close();
+    };
+  }, []);
   function getProjectOperationId(input: {
     name: string;
     objective: string;
@@ -379,18 +467,279 @@ const [workoutsLoading, setWorkoutsLoading] =
   
     return operationId;
   }
-  async function startConversation() {
+  async function pauseWakeListener() {
+    try {
+      const status =
+        await postJson<WakeStatusResponse>(
+          "/api/wake/pause",
+          {},
+        );
+  
+      setWakeListenerState(
+        status.state,
+      );
+  
+      return status;
+    } catch (error) {
+      console.error(
+        "Unable to pause wake listener:",
+        error,
+      );
+  
+      return null;
+    }
+  }
+  
+  async function resumeWakeListener() {
+    if (wakeResumeInFlightRef.current) {
+      return;
+    }
+  
+    wakeResumeInFlightRef.current = true;
+  
+    try {
+      // Give the Realtime browser session enough
+      // time to fully release the microphone.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 650);
+      });
+  
+      if (
+        !handsFreeArmedRef.current ||
+        sessionRef.current
+      ) {
+        return;
+      }
+  
+      const status =
+        await postJson<WakeStatusResponse>(
+          "/api/wake/start",
+          {},
+        );
+  
+      setWakeListenerState(status.state);
+      setWakeErrorMessage("");
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to restart wake listening.";
+  
+      console.error(
+        "Unable to resume wake listener:",
+        error,
+      );
+  
+      setWakeListenerState("paused");
+      setWakeErrorMessage(message);
+    } finally {
+      wakeResumeInFlightRef.current = false;
+    }
+  }
+  
+  function playWakeChime() {
+    const context =
+      wakeAudioContextRef.current;
+  
+    if (!context) {
+      return;
+    }
+  
+    const oscillator =
+      context.createOscillator();
+  
+    const gain =
+      context.createGain();
+  
+    oscillator.frequency.value = 740;
+    gain.gain.value = 0.08;
+  
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+  
+    oscillator.start();
+  
+    oscillator.stop(
+      context.currentTime + 0.12,
+    );
+  }
+  
+  async function handleWakeDetected() {
+    if (
+      !handsFreeArmedRef.current ||
+      sessionRef.current
+    ) {
+      return;
+    }
+  
+    setWakeListenerState("paused");
+  
+    setNoticeMessage(
+      "Hey Jarvis detected. Starting EricOS.",
+    );
+  
+    playWakeChime();
+  
+    // Allow Python and PortAudio time to
+    // release the microphone fully.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 350);
+    });
+  
+    await startConversation({
+      fromWakeWord: true,
+    });
+  }
+  async function armHandsFreeMode() {
+    setWakeErrorMessage("");
+  
+    setNoticeMessage(
+      "Preparing hands-free mode...",
+    );
+  
+    try {
+      await pauseWakeListener();
+  
+      const stream =
+        await navigator.mediaDevices.getUserMedia({
+          audio: true,
+        });
+  
+      stream
+        .getTracks()
+        .forEach((track) => {
+          track.stop();
+        });
+  
+      if (!wakeAudioContextRef.current) {
+        wakeAudioContextRef.current =
+          new AudioContext();
+      }
+  
+      await wakeAudioContextRef.current.resume();
+  
+      wakeEventsRef.current?.close();
+  
+      const events = new EventSource(
+        `${API_BASE_URL}/api/wake/events`,
+      );
+  
+      events.addEventListener(
+        "wake_detected",
+        () => {
+          void handleWakeDetected();
+        },
+      );
+  
+      events.addEventListener(
+        "wake_status",
+        (event) => {
+          const message =
+            event as MessageEvent<string>;
+  
+          const status = JSON.parse(
+            message.data,
+          ) as WakeStatusResponse;
+  
+          setWakeListenerState(
+            status.state,
+          );
+        },
+      );
+  
+      events.addEventListener(
+        "wake_error",
+        (event) => {
+          const message =
+            event as MessageEvent<string>;
+  
+          const payload = JSON.parse(
+            message.data,
+          ) as {
+            message: string;
+          };
+  
+          setWakeListenerState("error");
+          setWakeErrorMessage(
+            payload.message,
+          );
+        },
+      );
+  
+      events.onerror = () => {
+        console.error(
+          "Wake-event connection interrupted.",
+        );
+      };
+  
+      wakeEventsRef.current = events;
+  
+      handsFreeArmedRef.current = true;
+      setHandsFreeArmed(true);
+  
+      await resumeWakeListener();
+  
+      setNoticeMessage(
+        'Hands-free mode armed. Say “Hey Jarvis.”',
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to arm hands-free mode.";
+  
+      handsFreeArmedRef.current = false;
+      setHandsFreeArmed(false);
+      setWakeListenerState("error");
+      setWakeErrorMessage(message);
+    }
+  }
+  
+  async function disarmHandsFreeMode() {
+    handsFreeArmedRef.current = false;
+    wakeResumeInFlightRef.current = false;
+    setHandsFreeArmed(false);
+  
+    wakeEventsRef.current?.close();
+    wakeEventsRef.current = null;
+  
+    await pauseWakeListener();
+  
+    setNoticeMessage(
+      "Hands-free mode disarmed.",
+    );
+  }
+  async function startConversation(
+    options: {
+      fromWakeWord?: boolean;
+    } = {},
+  ) {
     if (sessionRef.current) {
       return;
     }
-
+    if (handsFreeArmedRef.current) {
+      await pauseWakeListener();
+    }
+    
+    if (handsFreeArmedRef.current) {
+      await pauseWakeListener();
+    }
+    
     setStatus("Connecting");
     setErrorMessage("");
-    setNoticeMessage("");
+    
+    if (options.fromWakeWord) {
+      setNoticeMessage(
+        "EricOS activated by wake phrase.",
+      );
+    } else {
+      setNoticeMessage("");
+    }
+    lastRoutedUserMessageRef.current = null;
+    
     setMessages([]);
     setActiveSkill("General");
-    lastRoutedUserMessageRef.current = null;
-
+    
     try {
       const response = await fetch(
         `${API_BASE_URL}/api/realtime/session`,
@@ -432,6 +781,7 @@ const [workoutsLoading, setWorkoutsLoading] =
         
           return JSON.stringify(briefing);
         },
+        
       });
 
       const saveWorkoutTool = tool({
@@ -979,7 +1329,9 @@ External actions are not enabled yet.
           <button
             className="primary-button"
             type="button"
-            onClick={startConversation}
+            onClick={() => {
+              void startConversation();
+            }}
             disabled={
               status === "Connecting" || isConnected
             }
@@ -1013,7 +1365,67 @@ External actions are not enabled yet.
         {errorMessage && (
           <div className="error-message">{errorMessage}</div>
         )}
-        <section className="workout-dashboard">
+
+<section className="hands-free-panel">
+  <div className="section-heading">
+    <div>
+      <p className="eyebrow">
+        Room activation
+      </p>
+
+      <h2>Hands-free mode</h2>
+    </div>
+
+    <div
+      className={
+        `wake-state wake-state-${wakeListenerState}`
+      }
+    >
+      <span className="status-dot" />
+
+      {handsFreeArmed
+        ? wakeListenerState
+        : "disarmed"}
+    </div>
+  </div>
+
+  <p className="hands-free-description">
+    When armed, EricOS listens locally
+    for “Hey Jarvis” without keeping an
+    OpenAI session active.
+  </p>
+
+  <div className="controls">
+    <button
+      className="primary-button"
+      type="button"
+      onClick={() => {
+        void armHandsFreeMode();
+      }}
+      disabled={handsFreeArmed}
+    >
+      Arm hands-free mode
+    </button>
+
+    <button
+      className="secondary-button"
+      type="button"
+      onClick={() => {
+        void disarmHandsFreeMode();
+      }}
+      disabled={!handsFreeArmed}
+    >
+      Disarm
+    </button>
+  </div>
+
+  {wakeErrorMessage && (
+    <div className="error-message">
+      {wakeErrorMessage}
+    </div>
+  )}
+</section>
+<section className="workout-dashboard">
   <div className="section-heading">
     <div>
       <p className="eyebrow">Workout Coach</p>
@@ -1120,6 +1532,7 @@ External actions are not enabled yet.
       ))}
     </div>
   )}
+  </section>
   <section className="project-dashboard">
   <div className="section-heading">
     <div>
@@ -1185,7 +1598,7 @@ External actions are not enabled yet.
       ))}
     </div>
   )}
-</section>
+
 </section>
         <section className="transcript">
           <h2>Transcript</h2>
