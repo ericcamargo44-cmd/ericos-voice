@@ -1,11 +1,12 @@
 import { z } from "zod";
 
 import {
-  getRecentProjects,
-  getRecentWorkouts,
-  saveProject,
-  saveWorkout,
-} from "../db/repository.js";
+    getActiveProjects,
+    getRecentProjects,
+    getRecentWorkouts,
+    saveProject,
+    saveWorkout,
+  } from "../db/repository.js";
 
 export type ToolAccess = "read" | "write";
 
@@ -130,22 +131,55 @@ const workoutTypeSchema = z.enum([
       .max(6000)
       .optional(),
   });
-
-const projectInputSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-
-  objective: z
-    .string()
-    .trim()
-    .min(1)
-    .max(3000),
-
-  rawTranscript: z
-    .string()
-    .trim()
-    .max(6000)
-    .optional(),
-});
+  const projectStatusSchema = z.enum([
+    "captured",
+    "active",
+    "paused",
+    "completed",
+    "archived",
+  ]);
+  const projectInputSchema = z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200),
+  
+    objective: z
+      .string()
+      .trim()
+      .min(1)
+      .max(3000),
+  
+    status: projectStatusSchema
+      .default("captured"),
+  
+    currentMilestone: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .optional(),
+  
+    nextAction: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000),
+  
+    rawTranscript: z
+      .string()
+      .trim()
+      .max(6000)
+      .optional(),
+  
+    operationId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .optional(),
+  });
 
 const recentRecordsInputSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
@@ -192,7 +226,25 @@ const toolRegistry: Record<string, ToolDefinition> = {
       };
     },
   },
-
+  get_active_projects: {
+    name: "get_active_projects",
+  
+    description:
+      "Retrieve projects whose status is captured or active.",
+  
+    access: "read",
+  
+    approvalRequired: false,
+  
+    inputSchema: recentRecordsInputSchema,
+  
+    execute: (input) => {
+      const parsedInput =
+        recentRecordsInputSchema.parse(input);
+  
+      return getActiveProjects(parsedInput.limit);
+    },
+  },
   save_workout: {
     name: "save_workout",
 

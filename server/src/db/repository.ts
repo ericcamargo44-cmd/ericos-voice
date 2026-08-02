@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 
-import { desc } from "drizzle-orm";
+import {
+    desc,
+    eq,
+    inArray,
+  } from "drizzle-orm";
 
 import { db } from "./client.js";
 import {
     projects,
     toolRuns,
     workouts,
+    type ProjectStatus,
     type WorkoutExercise,
     type WorkoutType,
   } from "./schema.js";
@@ -37,11 +42,15 @@ export type RecordToolRunInput = {
     startedAt: Date;
     completedAt: Date;
   };
-export type SaveProjectInput = {
-  name: string;
-  objective: string;
-  rawTranscript?: string;
-};
+  export type SaveProjectInput = {
+    name: string;
+    objective: string;
+    status?: ProjectStatus;
+    currentMilestone?: string;
+    nextAction?: string;
+    rawTranscript?: string;
+    operationId?: string;
+  };
 
 export function saveWorkout(input: SaveWorkoutInput) {
     const now = new Date();
@@ -67,18 +76,44 @@ export function saveWorkout(input: SaveWorkoutInput) {
   
     return record;
   }
+  export function findProjectByOperationId(
+    operationId: string,
+  ) {
+    const records = db
+      .select()
+      .from(projects)
+      .where(eq(projects.operationId, operationId))
+      .limit(1)
+      .all();
+  
+    return records[0] ?? null;
+  }
 
 export function saveProject(input: SaveProjectInput) {
+  if (input.operationId) {
+    const existingProject =
+      findProjectByOperationId(input.operationId);
+
+    if (existingProject) {
+      return {
+        record: existingProject,
+        created: false,
+      };
+    }
+  }
+
   const now = new Date();
 
   const record: typeof projects.$inferInsert = {
     id: randomUUID(),
     name: input.name,
     objective: input.objective,
-    status: "captured",
-    currentMilestone: null,
-    nextAction: null,
+    status: input.status ?? "captured",
+    currentMilestone:
+      input.currentMilestone ?? null,
+    nextAction: input.nextAction ?? null,
     rawTranscript: input.rawTranscript ?? null,
+    operationId: input.operationId ?? null,
     source: "voice",
     createdAt: now,
     updatedAt: now,
@@ -86,7 +121,10 @@ export function saveProject(input: SaveProjectInput) {
 
   db.insert(projects).values(record).run();
 
-  return record;
+  return {
+    record,
+    created: true,
+  };
 }
 
 export function getRecentWorkouts(limit = 20) {
@@ -97,7 +135,23 @@ export function getRecentWorkouts(limit = 20) {
     .limit(limit)
     .all();
 }
-
+export function getActiveProjects(limit = 20) {
+    const activeStatuses: ProjectStatus[] = [
+      "captured",
+      "active",
+    ];
+  
+    return db
+      .select()
+      .from(projects)
+      .where(
+        inArray(projects.status, activeStatuses),
+      )
+      .orderBy(desc(projects.updatedAt))
+      .limit(limit)
+      .all();
+  }
+  
 export function getRecentProjects(limit = 20) {
   return db
     .select()

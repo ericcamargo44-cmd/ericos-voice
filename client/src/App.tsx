@@ -51,6 +51,32 @@ type ToolExecutionResponse<T> = {
   approvalRequired: boolean;
   result: T;
 };
+
+type ProjectStatus =
+  | "captured"
+  | "active"
+  | "paused"
+  | "completed"
+  | "archived";
+
+type ProjectRecord = {
+  id: string;
+  name: string;
+  objective: string;
+  status: ProjectStatus;
+  currentMilestone: string | null;
+  nextAction: string | null;
+  rawTranscript: string | null;
+  operationId: string | null;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type CreateProjectResult = {
+  record: ProjectRecord;
+  created: boolean;
+};
 type WorkoutType =
   | "push"
   | "pull"
@@ -210,7 +236,11 @@ function App() {
     useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimeoutMsRef = useRef(45_000);
   const lastRoutedUserMessageRef = useRef<string | null>(null);
+  const [activeProjects, setActiveProjects] =
+  useState<ProjectRecord[]>([]);
 
+const [projectsLoading, setProjectsLoading] =
+  useState(false);
   const [status, setStatus] =
     useState<ConnectionStatus>("Disconnected");
   const [activeSkill, setActiveSkill] =
@@ -223,7 +253,9 @@ const [workoutsLoading, setWorkoutsLoading] =
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [noticeMessage, setNoticeMessage] = useState("");
-
+  const projectOperationIdsRef = useRef(
+    new Map<string, string>(),
+  );
   const isConnected =
     status !== "Disconnected" &&
     status !== "Connecting" &&
@@ -235,7 +267,27 @@ const [workoutsLoading, setWorkoutsLoading] =
       idleTimerRef.current = null;
     }
   }
-
+  async function loadActiveProjects() {
+    setProjectsLoading(true);
+  
+    try {
+      const projects = await callTool<ProjectRecord[]>(
+        "get_active_projects",
+        {
+          limit: 5,
+        },
+      );
+  
+      setActiveProjects(projects);
+    } catch (error) {
+      console.error(
+        "Unable to load active projects:",
+        error,
+      );
+    } finally {
+      setProjectsLoading(false);
+    }
+  }
   function closeConversation(
     notice = "",
     nextStatus: ConnectionStatus = "Disconnected",
@@ -282,9 +334,51 @@ const [workoutsLoading, setWorkoutsLoading] =
       setWorkoutsLoading(false);
     }
   }
+  
   useEffect(() => {
     void loadRecentWorkouts();
+    void loadActiveProjects();
   }, []);
+
+  function getProjectOperationId(input: {
+    name: string;
+    objective: string;
+    currentMilestone?: string;
+    nextAction: string;
+    rawTranscript: string;
+  }) {
+    const fingerprint = JSON.stringify({
+      name: input.name.trim().toLowerCase(),
+      objective:
+        input.objective.trim().toLowerCase(),
+      currentMilestone:
+        input.currentMilestone
+          ?.trim()
+          .toLowerCase() ?? "",
+      nextAction:
+        input.nextAction.trim().toLowerCase(),
+      rawTranscript:
+        input.rawTranscript.trim().toLowerCase(),
+    });
+  
+    const existingId =
+      projectOperationIdsRef.current.get(
+        fingerprint,
+      );
+  
+    if (existingId) {
+      return existingId;
+    }
+  
+    const operationId = crypto.randomUUID();
+  
+    projectOperationIdsRef.current.set(
+      fingerprint,
+      operationId,
+    );
+  
+    return operationId;
+  }
   async function startConversation() {
     if (sessionRef.current) {
       return;
@@ -505,44 +599,127 @@ const [workoutsLoading, setWorkoutsLoading] =
 
       const createProjectTool = tool({
         name: "create_project_capture",
+      
         description:
           "Use this tool exactly once when Eric explicitly asks to create, start, or capture a new project.",
+      
         parameters: z.object({
           name: z
             .string()
             .describe(
-              "A short, descriptive name for the project.",
+              "A short, descriptive project name.",
             ),
+      
           objective: z
             .string()
             .describe(
-              "What Eric is trying to build, solve, or accomplish.",
+              "The specific result Eric is trying to accomplish.",
             ),
+      
+          currentMilestone: z
+            .string()
+            .optional()
+            .describe(
+              "The current high-level milestone only when Eric clearly describes one.",
+            ),
+      
+          nextAction: z
+            .string()
+            .describe(
+              "One small, concrete action Eric can take next.",
+            ),
+      
           rawTranscript: z
             .string()
             .describe(
               "Eric's original project request as accurately as possible.",
             ),
         }),
-        async execute({ name, objective, rawTranscript }) {
+      
+        async execute({
+          name,
+          objective,
+          currentMilestone,
+          nextAction,
+          rawTranscript,
+        }) {
           setActiveSkill("Project Manager");
           resetIdleTimer();
-
-          const result = await callTool<{
-            id: string;
-            name: string;
-            objective: string;
-          }>("create_project", {
+      
+          const operationId = getProjectOperationId({
             name,
             objective,
+            currentMilestone,
+            nextAction,
             rawTranscript,
           });
-          
+      
+          const result =
+            await callTool<CreateProjectResult>(
+              "create_project",
+              {
+                name,
+                objective,
+                status: "captured",
+                currentMilestone,
+                nextAction,
+                rawTranscript,
+                operationId,
+              },
+            );
+      
+          setActiveProjects((current) => [
+            result.record,
+            ...current.filter(
+              (project) =>
+                project.id !== result.record.id,
+            ),
+          ].slice(0, 5));
+      
+          if (!result.created) {
+            return [
+              "That project request was already saved,",
+              "so I did not create another copy.",
+              `The next action is ${result.record.nextAction}.`,
+            ].join(" ");
+          }
+      
           return [
-            "The project was captured successfully.",
-            `Project name: ${result.name}.`,
-            `Objective: ${result.objective}`,
+            `I created the project ${result.record.name}.`,
+            `The immediate next action is ${result.record.nextAction}.`,
           ].join(" ");
+        },
+      });
+
+      const getActiveProjectsTool = tool({
+        name: "get_active_projects",
+      
+        description:
+          "Use this tool when Eric asks what projects he is working on, what ideas he has captured, or what project he should work on next.",
+      
+        parameters: z.object({
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(10)
+            .optional(),
+        }),
+      
+        async execute({ limit }) {
+          setActiveSkill("Project Manager");
+          resetIdleTimer();
+      
+          const projects = await callTool<ProjectRecord[]>(
+            "get_active_projects",
+            {
+              limit: limit ?? 3,
+            },
+          );
+      
+          setActiveProjects(projects.slice(0, 5));
+      
+          return JSON.stringify(projects);
         },
       });
       const getRecentWorkoutsTool = tool({
@@ -598,6 +775,7 @@ ROUTING RULES
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
 - If Eric asks about his last workout, recent workouts, or what he has done lately, call get_recent_workouts before answering.
+- If Eric asks what projects he is working on, what ideas he has captured, or what he should work on next, call get_active_projects before answering.
 
 MORNING BRIEFING
 - Clearly mention that Google Calendar is not connected yet.
@@ -615,10 +793,14 @@ WORKOUT CHECK-INS
 - When retrieving prior workouts, state that the information comes from EricOS's saved local workout history.
 
 PROJECT CAPTURE
-- Choose a short project name.
-- Capture the actual objective Eric described.
-- Do not generate a giant roadmap yet.
-- After saving, briefly state the project name and immediate objective.
+- Choose a short, descriptive project name.
+- Preserve the objective Eric actually describes.
+- Always identify one small, concrete next action.
+- Do not create a full roadmap unless Eric explicitly asks for one.
+- Do not invent deadlines, budgets, collaborators, or technical requirements.
+- Confirm creation only after the backend tool succeeds.
+- If the backend reports that the operation was already saved, clearly say that no duplicate was created.
+- When retrieving projects, summarize no more than three unless Eric asks for more.
 
 External actions are not enabled yet.
         `.trim(),
@@ -627,6 +809,7 @@ External actions are not enabled yet.
           saveWorkoutTool,
           getRecentWorkoutsTool,
           createProjectTool,
+          getActiveProjectsTool,
         ],
       });
 
@@ -937,6 +1120,72 @@ External actions are not enabled yet.
       ))}
     </div>
   )}
+  <section className="project-dashboard">
+  <div className="section-heading">
+    <div>
+      <p className="eyebrow">
+        Project Manager
+      </p>
+
+      <h2>Active projects</h2>
+    </div>
+
+    <button
+      className="secondary-button compact-button"
+      type="button"
+      onClick={() => void loadActiveProjects()}
+      disabled={projectsLoading}
+    >
+      {projectsLoading
+        ? "Loading..."
+        : "Refresh"}
+    </button>
+  </div>
+
+  {activeProjects.length === 0 ? (
+    <p className="empty-message">
+      No active projects have been captured.
+    </p>
+  ) : (
+    <div className="project-list">
+      {activeProjects.map((project) => (
+        <article
+          className="project-card"
+          key={project.id}
+        >
+          <div className="project-card-header">
+            <strong>{project.name}</strong>
+
+            <span>{project.status}</span>
+          </div>
+
+          <p>{project.objective}</p>
+
+          {project.currentMilestone && (
+            <p className="project-detail">
+              <strong>Milestone:</strong>{" "}
+              {project.currentMilestone}
+            </p>
+          )}
+
+          {project.nextAction && (
+            <p className="project-detail">
+              <strong>Next action:</strong>{" "}
+              {project.nextAction}
+            </p>
+          )}
+
+          <p className="project-date">
+            Captured{" "}
+            {new Date(
+              project.createdAt,
+            ).toLocaleDateString()}
+          </p>
+        </article>
+      ))}
+    </div>
+  )}
+</section>
 </section>
         <section className="transcript">
           <h2>Transcript</h2>

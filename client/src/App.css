@@ -248,3 +248,53 @@ button:disabled {
   font-size: 0.9rem;
   opacity: 0.85;
 }
+
+.project-dashboard {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid #333;
+}
+
+.project-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.project-card {
+  padding: 16px;
+  border: 1px solid #383838;
+  border-radius: 12px;
+  background: #202020;
+}
+
+.project-card p {
+  line-height: 1.5;
+}
+
+.project-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.project-card-header span {
+  padding: 4px 8px;
+  border: 1px solid #444;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  text-transform: capitalize;
+}
+
+.project-detail {
+  margin-bottom: 0;
+  font-size: 0.9rem;
+  opacity: 0.88;
+}
+
+.project-date {
+  margin-bottom: 0;
+  font-size: 0.8rem;
+  opacity: 0.55;
+}

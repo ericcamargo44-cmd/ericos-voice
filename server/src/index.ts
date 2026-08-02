@@ -222,12 +222,12 @@ app.post(
     }
 
     try {
-      const record = saveProject(parsed.data);
+        const result = saveProject(parsed.data);
 
-      response.status(201).json({
-        saved: true,
-        record,
-      });
+        response.status(201).json({
+          saved: true,
+          ...result,
+        });
     } catch (error) {
       console.error("Project logging failed:", error);
 
