@@ -1,5 +1,10 @@
 import "dotenv/config";
-
+import {
+    acquireRealtimeLease,
+    getRealtimeGuardSnapshot,
+    releaseRealtimeLease,
+    RealtimeGuardError,
+  } from "./runtime/realtimeGuard.js";
 import cors from "cors";
 import express, {
     type Request,
@@ -148,71 +153,195 @@ app.get("/health", (_request: Request, response: Response) => {
 });
 
 app.post(
-  "/api/realtime/session",
-  async (_request: Request, response: Response) => {
-    const apiKey = process.env.OPENAI_API_KEY;
-    const model =
-      process.env.REALTIME_MODEL ?? "gpt-realtime-2.1-mini";
-
-    if (!apiKey) {
-      response.status(500).json({
-        error: "OPENAI_API_KEY is not configured on the server.",
-      });
-      return;
-    }
-
-    try {
-      const openAIResponse = await fetch(
-        "https://api.openai.com/v1/realtime/client_secrets",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            session: {
-              type: "realtime",
-              model,
-            },
-          }),
-        },
-      );
-
-      const data = (await openAIResponse.json()) as {
-        value?: string;
-        error?: {
-          message?: string;
-        };
-      };
-
-      if (!openAIResponse.ok || !data.value) {
-        console.error("OpenAI session creation failed:", data);
-
-        response.status(openAIResponse.status || 500).json({
+    "/api/realtime/session",
+    async (
+      request: Request,
+      response: Response,
+    ) => {
+      const apiKey =
+        process.env.OPENAI_API_KEY;
+  
+      const model =
+        process.env.REALTIME_MODEL ??
+        "gpt-realtime-2.1-mini";
+  
+      const ownerId =
+        request
+          .header("x-ericos-client-id")
+          ?.trim() ||
+        "unknown-ericos-client";
+  
+      let leaseId: string | null = null;
+  
+      if (!apiKey) {
+        response.status(500).json({
           error:
-            data.error?.message ??
-            "OpenAI did not return a temporary client credential.",
+            "OPENAI_API_KEY is not configured on the server.",
         });
-
+  
         return;
       }
+  
+      try {
+        const lease =
+          acquireRealtimeLease(
+            ownerId,
+          );
+  
+        leaseId = lease.leaseId;
+  
+        const openAIResponse =
+          await fetch(
+            "https://api.openai.com/v1/realtime/client_secrets",
+            {
+              method: "POST",
+              headers: {
+                Authorization:
+                  `Bearer ${apiKey}`,
+                "Content-Type":
+                  "application/json",
+              },
+              body: JSON.stringify({
+                session: {
+                  type: "realtime",
+                  model,
+                },
+              }),
+            },
+          );
+  
+        const data =
+          (await openAIResponse.json()) as {
+            value?: string;
+            error?: {
+              message?: string;
+            };
+          };
+  
+        if (
+          !openAIResponse.ok ||
+          !data.value
+        ) {
+          console.error(
+            "OpenAI session creation failed:",
+            data,
+          );
+  
+          releaseRealtimeLease(
+            lease.leaseId,
+          );
+  
+          leaseId = null;
+  
+          response
+            .status(
+              openAIResponse.status ||
+                500,
+            )
+            .json({
+              error:
+                data.error?.message ??
+                "OpenAI did not return a temporary client credential.",
+            });
+  
+          return;
+        }
+  
+        response.status(200).json({
+          clientSecret: data.value,
+          model,
+          idleTimeoutSeconds:
+            getIdleTimeoutSeconds(),
+  
+          leaseId: lease.leaseId,
+          guard: lease.guard,
+        });
+      } catch (error) {
+        if (leaseId) {
+          releaseRealtimeLease(
+            leaseId,
+          );
+  
+          leaseId = null;
+        }
+  
+        if (
+          error instanceof
+          RealtimeGuardError
+        ) {
+          response
+            .status(
+              error.statusCode,
+            )
+            .json({
+              error: error.message,
+              code: error.code,
+              guard: error.guard,
+            });
+  
+          return;
+        }
+  
+        console.error(
+          "Realtime session error:",
+          error,
+        );
+  
+        response.status(500).json({
+          error:
+            "Unable to create the Realtime session.",
+        });
+      }
+    },
+  );
+app.get(
+    "/api/realtime/guard",
+    (_req, res) => {
+      res.json(
+        getRealtimeGuardSnapshot(),
+      );
+    },
+  );
 
-      response.status(200).json({
-        clientSecret: data.value,
-        model,
-        idleTimeoutSeconds: getIdleTimeoutSeconds(),
+  app.post(
+    "/api/realtime/session/end",
+    (req, res) => {
+      const bodyLeaseId =
+        typeof req.body?.leaseId ===
+        "string"
+          ? req.body.leaseId
+          : "";
+  
+      const queryLeaseId =
+        typeof req.query.leaseId ===
+        "string"
+          ? req.query.leaseId
+          : "";
+  
+      const leaseId =
+        bodyLeaseId ||
+        queryLeaseId;
+  
+      if (!leaseId) {
+        res.status(400).json({
+          error:
+            "A leaseId is required.",
+        });
+  
+        return;
+      }
+  
+      const guard =
+        releaseRealtimeLease(
+          leaseId,
+        );
+  
+      res.json({
+        ok: true,
+        guard,
       });
-    } catch (error) {
-      console.error("Realtime session error:", error);
-
-      response.status(500).json({
-        error: "Unable to create the Realtime session.",
-      });
-    }
-  },
-);
-
+    },
+  );
 app.get(
   "/api/briefing/today",
   (_request: Request, response: Response) => {

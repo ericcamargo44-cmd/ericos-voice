@@ -337,3 +337,9 @@ button:disabled {
 .wake-state-error {
   opacity: 1;
 }
+
+.usage-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted-text, #667085);
+}

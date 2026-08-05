@@ -10,6 +10,19 @@ import { z } from "zod";
 import "./App.css";
 const HANDS_FREE_STORAGE_KEY =
   "ericos:hands-free-armed";
+  const CLIENT_ID_STORAGE_KEY =
+  "ericos:client-id";
+
+  type RealtimeGuardSnapshot = {
+    monthSeconds: number;
+    monthlyLimitSeconds: number;
+    remainingMonthlySeconds: number;
+    dailyStarts: number;
+    dailyStartLimit: number;
+    maxSessionSeconds: number;
+    activeSession: boolean;
+    activeSince: string | null;
+  };
 const API_BASE_URL = "http://localhost:3001";
 
 type ConnectionStatus =
@@ -54,6 +67,8 @@ type SessionResponse = {
   clientSecret?: string;
   model?: string;
   idleTimeoutSeconds?: number;
+  leaseId?: string;
+  guard?: RealtimeGuardSnapshot;
   error?: string;
 };
 
@@ -150,21 +165,84 @@ async function readJsonResponse<T>(
 
   return data;
 }
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 8_000,
+) {
+  const controller =
+    new AbortController();
 
+  const timeout = setTimeout(
+    () => {
+      controller.abort();
+    },
+    timeoutMs,
+  );
+
+  try {
+    return await fetch(input, {
+      ...init,
+      signal:
+        controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+function getFriendlyErrorMessage(
+  error: unknown,
+) {
+  if (
+    error instanceof DOMException &&
+    error.name === "AbortError"
+  ) {
+    return (
+      "The EricOS server took too long " +
+      "to respond."
+    );
+  }
+
+  if (
+    error instanceof TypeError &&
+    error.message
+      .toLowerCase()
+      .includes("fetch")
+  ) {
+    return (
+      "Unable to reach the EricOS server " +
+      "on port 3001."
+    );
+  }
+
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return "An unexpected EricOS error occurred.";
+}
 async function postJson<T>(
   path: string,
   body: Record<string, unknown>,
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const response =
+    await fetchWithTimeout(
+      `${API_BASE_URL}${path}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type":
+            "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
 
-  return readJsonResponse<T>(response);
+  return readJsonResponse<T>(
+    response,
+  );
 }
+
 async function callTool<T>(
   toolName: string,
   input: Record<string, unknown>,
@@ -264,6 +342,26 @@ function App() {
   useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+
+  const conversationStartInFlightRef =
+  useRef(false);
+
+const realtimeLeaseIdRef =
+  useRef<string | null>(null);
+
+const hardSessionTimerRef =
+  useRef<
+    ReturnType<typeof setTimeout>
+    | null
+  >(null);
+
+  const [
+    realtimeGuard,
+    setRealtimeGuard,
+  ] =
+    useState<
+      RealtimeGuardSnapshot | null
+    >(null);
 const wakeAudioContextRef =
   useRef<AudioContext | null>(null);
 
@@ -320,7 +418,18 @@ const [workoutsLoading, setWorkoutsLoading] =
         assistantUnmuteTimerRef.current = null;
       }
     }
+    function clearHardSessionTimer() {
+      if (
+        hardSessionTimerRef.current
+      ) {
+        clearTimeout(
+          hardSessionTimerRef.current,
+        );
     
+        hardSessionTimerRef.current =
+          null;
+      }
+    }
     function muteInputDuringAssistant(
       session: RealtimeSession,
     ) {
@@ -368,7 +477,40 @@ const [workoutsLoading, setWorkoutsLoading] =
       idleTimerRef.current = null;
     }
   }
+  async function releaseRealtimeLease() {
+    const leaseId =
+      realtimeLeaseIdRef.current;
   
+    if (!leaseId) {
+      return;
+    }
+  
+    realtimeLeaseIdRef.current =
+      null;
+  
+    try {
+      const result =
+        await postJson<{
+          ok: boolean;
+          guard:
+            RealtimeGuardSnapshot;
+        }>(
+          "/api/realtime/session/end",
+          {
+            leaseId,
+          },
+        );
+  
+      setRealtimeGuard(
+        result.guard,
+      );
+    } catch (error) {
+      console.error(
+        "Unable to release Realtime lease:",
+        error,
+      );
+    }
+  }
   async function loadActiveProjects() {
     setProjectsLoading(true);
   
@@ -391,9 +533,13 @@ const [workoutsLoading, setWorkoutsLoading] =
     }
   }
   function closeConversation(
+    
     notice = "",
     nextStatus: ConnectionStatus = "Disconnected",
+    
   ) {
+    clearHardSessionTimer();
+void releaseRealtimeLease();
     clearIdleTimer();
     clearAssistantUnmuteTimer();
     const session = sessionRef.current;
@@ -418,6 +564,27 @@ const [workoutsLoading, setWorkoutsLoading] =
       );
     }, idleTimeoutMsRef.current);
   }
+  async function loadRealtimeGuard() {
+    try {
+      const response =
+        await fetchWithTimeout(
+          `${API_BASE_URL}/api/realtime/guard`,
+        );
+  
+      const guard =
+        await readJsonResponse<
+          RealtimeGuardSnapshot
+        >(response);
+  
+      setRealtimeGuard(guard);
+    } catch (error) {
+      console.error(
+        "Unable to load Realtime guard:",
+        error,
+      );
+    }
+  }
+  
   async function loadRecentWorkouts() {
     setWorkoutsLoading(true);
   
@@ -440,8 +607,38 @@ const [workoutsLoading, setWorkoutsLoading] =
   useEffect(() => {
     void loadRecentWorkouts();
     void loadActiveProjects();
+    void loadRealtimeGuard();
   }, []);
-
+  useEffect(() => {
+    function handleBeforeUnload() {
+      const leaseId =
+        realtimeLeaseIdRef.current;
+  
+      if (!leaseId) {
+        return;
+      }
+  
+      navigator.sendBeacon(
+        `${API_BASE_URL}/api/realtime/session/end?leaseId=${
+          encodeURIComponent(
+            leaseId,
+          )
+        }`,
+      );
+    }
+  
+    window.addEventListener(
+      "beforeunload",
+      handleBeforeUnload,
+    );
+  
+    return () => {
+      window.removeEventListener(
+        "beforeunload",
+        handleBeforeUnload,
+      );
+    };
+  }, []);
   useEffect(() => {
     const conversationIsClosed =
       status === "Disconnected" ||
@@ -777,12 +974,15 @@ const [workoutsLoading, setWorkoutsLoading] =
       fromWakeWord?: boolean;
     } = {},
   ) {
-    if (sessionRef.current) {
+    if (
+      conversationStartInFlightRef.current ||
+      sessionRef.current
+    ) {
       return;
     }
-    if (handsFreeArmedRef.current) {
-      await pauseWakeListener();
-    }
+    
+    conversationStartInFlightRef.current =
+      true;
     
     if (handsFreeArmedRef.current) {
       await pauseWakeListener();
@@ -804,25 +1004,51 @@ const [workoutsLoading, setWorkoutsLoading] =
     setActiveSkill("General");
     
     try {
-      const response = await fetch(
+      const response =
+      await fetchWithTimeout(
         `${API_BASE_URL}/api/realtime/session`,
         {
           method: "POST",
+          headers: {
+            "x-ericos-client-id":
+              getOrCreateClientId(),
+          },
         },
+        12_000,
       );
-
-      const data = await readJsonResponse<SessionResponse>(
+    
+    const data =
+      await readJsonResponse<SessionResponse>(
         response,
       );
-
-      if (!data.clientSecret || !data.model) {
-        throw new Error(
-          "The server did not return a valid voice session.",
-        );
-      }
-
-      idleTimeoutMsRef.current =
-        (data.idleTimeoutSeconds ?? 45) * 1000;
+    
+    if (
+      !data.clientSecret ||
+      !data.model
+    ) {
+      throw new Error(
+        "The server did not return a valid voice session.",
+      );
+    }
+    
+    if (!data.leaseId) {
+      throw new Error(
+        "The server did not return a Realtime lease.",
+      );
+    }
+    
+    realtimeLeaseIdRef.current =
+      data.leaseId;
+    
+    if (data.guard) {
+      setRealtimeGuard(
+        data.guard,
+      );
+    }
+    
+    idleTimeoutMsRef.current =
+      (data.idleTimeoutSeconds ?? 45) *
+      1_000;
 
       const morningBriefingTool = tool({
         name: "get_morning_briefing",
@@ -1358,19 +1584,38 @@ External actions are not enabled yet.
       await session.connect({
         apiKey: data.clientSecret,
       });
+      
       session.mute(false);
+      
+      const maximumSessionSeconds =
+        data.guard?.maxSessionSeconds ??
+        180;
+      
+      hardSessionTimerRef.current =
+        setTimeout(() => {
+          closeConversation(
+            "Session closed at the Realtime safety limit.",
+          );
+        }, maximumSessionSeconds * 1_000);
+      
       setStatus("Listening");
       resetIdleTimer();
     } catch (error) {
       console.error(error);
-
+    
       setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to start the conversation.",
+        getFriendlyErrorMessage(
+          error,
+        ),
       );
-
-      closeConversation("", "Error");
+    
+      closeConversation(
+        "",
+        "Error",
+      );
+    } finally {
+      conversationStartInFlightRef.current =
+        false;
     }
   }
 
@@ -1425,7 +1670,21 @@ External actions are not enabled yet.
             Stop conversation
           </button>
         </div>
-
+        {realtimeGuard && (
+  <p className="usage-note">
+    Realtime allowance:{" "}
+    {Math.ceil(
+      realtimeGuard
+        .remainingMonthlySeconds /
+        60,
+    )}{" "}
+    minutes remaining this month.
+    {" "}
+    Sessions today:{" "}
+    {realtimeGuard.dailyStarts}/
+    {realtimeGuard.dailyStartLimit}.
+  </p>
+)}
         <p className="instruction">
           Try “Morning briefing,” “Workout check-in,” or
           “Create a new project.”
@@ -1704,6 +1963,26 @@ External actions are not enabled yet.
       </section>
     </main>
   );
+}
+function getOrCreateClientId() {
+  const existingId =
+    localStorage.getItem(
+      CLIENT_ID_STORAGE_KEY,
+    );
+
+  if (existingId) {
+    return existingId;
+  }
+
+  const clientId =
+    crypto.randomUUID();
+
+  localStorage.setItem(
+    CLIENT_ID_STORAGE_KEY,
+    clientId,
+  );
+
+  return clientId;
 }
 
 export default App;
