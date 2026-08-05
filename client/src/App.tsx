@@ -260,7 +260,10 @@ function App() {
   useState<ProjectRecord[]>([]);
   const wakeEventsRef =
   useRef<EventSource | null>(null);
-
+  const assistantUnmuteTimerRef =
+  useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 const wakeAudioContextRef =
   useRef<AudioContext | null>(null);
 
@@ -308,13 +311,64 @@ const [workoutsLoading, setWorkoutsLoading] =
     status !== "Disconnected" &&
     status !== "Connecting" &&
     status !== "Error";
-
+    function clearAssistantUnmuteTimer() {
+      if (assistantUnmuteTimerRef.current) {
+        clearTimeout(
+          assistantUnmuteTimerRef.current,
+        );
+    
+        assistantUnmuteTimerRef.current = null;
+      }
+    }
+    
+    function muteInputDuringAssistant(
+      session: RealtimeSession,
+    ) {
+      clearAssistantUnmuteTimer();
+    
+      try {
+        session.mute(true);
+      } catch (error) {
+        console.error(
+          "Unable to mute microphone:",
+          error,
+        );
+      }
+    }
+    
+    function unmuteInputAfterAssistant(
+      session: RealtimeSession,
+    ) {
+      clearAssistantUnmuteTimer();
+    
+      // Allow the final speaker audio to decay before
+      // reopening the laptop microphone.
+      assistantUnmuteTimerRef.current =
+        setTimeout(() => {
+          assistantUnmuteTimerRef.current = null;
+    
+          if (sessionRef.current !== session) {
+            return;
+          }
+    
+          try {
+            session.mute(false);
+            setStatus("Listening");
+          } catch (error) {
+            console.error(
+              "Unable to unmute microphone:",
+              error,
+            );
+          }
+        }, 350);
+    }
   function clearIdleTimer() {
     if (idleTimerRef.current) {
       clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
   }
+  
   async function loadActiveProjects() {
     setProjectsLoading(true);
   
@@ -341,7 +395,7 @@ const [workoutsLoading, setWorkoutsLoading] =
     nextStatus: ConnectionStatus = "Disconnected",
   ) {
     clearIdleTimer();
-
+    clearAssistantUnmuteTimer();
     const session = sessionRef.current;
     sessionRef.current = null;
 
@@ -1135,6 +1189,9 @@ ROUTING RULES
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
 - If Eric asks about his last workout, recent workouts, or what he has done lately, call get_recent_workouts before answering.
 - If Eric asks what projects he is working on, what ideas he has captured, or what he should work on next, call get_active_projects before answering.
+- When a retrieval tool is required, call it immediately without speaking first.
+- Do not say phrases such as "let me check," "let me pull that up," or "one moment" before a tool call.
+- After the tool returns, give one complete answer rather than beginning the answer twice.
 
 MORNING BRIEFING
 - Clearly mention that Google Calendar is not connected yet.
@@ -1216,8 +1273,13 @@ External actions are not enabled yet.
         if (sessionRef.current !== session) {
           return;
         }
-
+      
         resetIdleTimer();
+      
+        // Prevent EricOS speaker output from being
+        // interpreted as another user utterance.
+        muteInputDuringAssistant(session);
+      
         setStatus("Thinking");
       });
 
@@ -1242,8 +1304,9 @@ External actions are not enabled yet.
         if (sessionRef.current !== session) {
           return;
         }
-
+      
         resetIdleTimer();
+        muteInputDuringAssistant(session);
         setStatus("Speaking");
       });
 
@@ -1251,9 +1314,12 @@ External actions are not enabled yet.
         if (sessionRef.current !== session) {
           return;
         }
-
+      
         resetIdleTimer();
-        setStatus("Listening");
+      
+        // Do not mark the microphone as listening until
+        // the speaker tail has finished.
+        unmuteInputAfterAssistant(session);
       });
 
       session.on("transport_event", (event) => {
@@ -1292,7 +1358,7 @@ External actions are not enabled yet.
       await session.connect({
         apiKey: data.clientSecret,
       });
-
+      session.mute(false);
       setStatus("Listening");
       resetIdleTimer();
     } catch (error) {
