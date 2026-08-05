@@ -37,3 +37,6 @@ data/*.ndjson
 wake/.venv/
 wake/__pycache__/
 wake/**/*.pyc
+
+# Local EricOS runtime state
+.runtime/

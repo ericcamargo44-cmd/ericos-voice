@@ -8,7 +8,8 @@ import {
 import { z } from "zod";
 
 import "./App.css";
-
+const HANDS_FREE_STORAGE_KEY =
+  "ericos:hands-free-armed";
 const API_BASE_URL = "http://localhost:3001";
 
 type ConnectionStatus =
@@ -31,6 +32,7 @@ type WakeStatusResponse = {
   phrase: "hey_jarvis";
   deviceIndex: number;
   threshold: number;
+  processRunning: boolean;
   lastDetectionAt: string | null;
   lastScore: number | null;
   lastError: string | null;
@@ -501,7 +503,7 @@ const [workoutsLoading, setWorkoutsLoading] =
       // Give the Realtime browser session enough
       // time to fully release the microphone.
       await new Promise((resolve) => {
-        setTimeout(resolve, 650);
+        setTimeout(resolve, 450);
       });
   
       if (
@@ -676,6 +678,10 @@ const [workoutsLoading, setWorkoutsLoading] =
   
       handsFreeArmedRef.current = true;
       setHandsFreeArmed(true);
+      localStorage.setItem(
+        HANDS_FREE_STORAGE_KEY,
+        "true",
+      );
   
       await resumeWakeListener();
   
@@ -704,7 +710,10 @@ const [workoutsLoading, setWorkoutsLoading] =
     wakeEventsRef.current = null;
   
     await pauseWakeListener();
-  
+    localStorage.setItem(
+      HANDS_FREE_STORAGE_KEY,
+      "false",
+    );
     setNoticeMessage(
       "Hands-free mode disarmed.",
     );
