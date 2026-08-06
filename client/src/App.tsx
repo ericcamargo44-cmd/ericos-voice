@@ -469,7 +469,7 @@ const [workoutsLoading, setWorkoutsLoading] =
               error,
             );
           }
-        }, 350);
+        }, 750);
     }
   function clearIdleTimer() {
     if (idleTimerRef.current) {
@@ -1201,6 +1201,26 @@ void releaseRealtimeLease();
             summary,
             rawTranscript,
           }) {
+            const hasConcreteWorkoutDetails =
+  workoutType !== "other" ||
+  typeof durationMinutes === "number" ||
+  typeof basketballMinutes === "number" ||
+  exercises.length > 0 ||
+  typeof energyBefore === "number" ||
+  typeof energyAfter === "number" ||
+  Boolean(sorenessNotes?.trim()) ||
+  Boolean(painNotes?.trim());
+
+if (!hasConcreteWorkoutDetails) {
+  return [
+    "The workout was not saved because Eric",
+    "has not provided any concrete workout details yet.",
+    "Ask him one follow-up question about what he did,",
+    "how long it lasted, or which exercises he performed.",
+  ].join(" ");
+}
+
+setActiveSkill("Workout Coach");
             setActiveSkill("Workout Coach");
             resetIdleTimer();
           
@@ -1380,6 +1400,7 @@ void releaseRealtimeLease();
         }),
       
         async execute({ limit }) {
+          
           setActiveSkill("Workout Coach");
           resetIdleTimer();
       
@@ -1433,6 +1454,10 @@ WORKOUT CHECK-INS
 - Store rep ranges such as "8-10" as text.
 - After saving, briefly summarize what was recorded.
 - When retrieving prior workouts, state that the information comes from EricOS's saved local workout history.
+- If Eric only says that he wants to log a workout but has not described the workout yet, do not call save_workout_checkin. Ask what he did.
+- A workout must contain at least one concrete detail before saving: a workout type other than "other," an exercise, duration, basketball duration, energy rating, soreness note, or pain note.
+- Never interpret a short unrelated transcript fragment as permission or sufficient information to save a workout.
+- If a transcript fragment conflicts with the ongoing request or appears unrelated, ask Eric to repeat himself rather than calling a write tool.
 
 PROJECT CAPTURE
 - Choose a short, descriptive project name.
@@ -1457,6 +1482,26 @@ External actions are not enabled yet.
 
       const session = new RealtimeSession(agent, {
         model: data.model,
+      
+        config: {
+          audio: {
+            input: {
+              turnDetection: {
+                type: "semantic_vad",
+      
+                // Wait slightly longer before deciding
+                // that Eric has finished speaking.
+                eagerness: "low",
+      
+                createResponse: true,
+      
+                // EricOS currently uses half-duplex audio.
+                // Stray audio must not cancel its response.
+                interruptResponse: false,
+              },
+            },
+          },
+        },
       });
 
       sessionRef.current = session;
@@ -1494,7 +1539,11 @@ External actions are not enabled yet.
           );
         }
       });
-
+      session.on("audio_interrupted", () => {
+        console.warn(
+          "EricOS response was interrupted.",
+        );
+      });
       session.on("agent_start", () => {
         if (sessionRef.current !== session) {
           return;
