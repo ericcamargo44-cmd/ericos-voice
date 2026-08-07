@@ -89,6 +89,29 @@ paid Realtime session.
   repeatedly create paid sessions.
 - The permanent API key must remain server-side.
 
+## Phase 1 Luna/Terra checkpoints
+
+- EricOS must bind its local HTTP API to loopback only. A larger
+  authentication boundary is deferred to later hardening work.
+- Before any potentially billable Terra request, EricOS must
+  reserve and check the operation ID in the local application and
+  database. Provider request idempotency is defense-in-depth, not
+  the primary safeguard.
+- Do not expose `run_deep_analysis` through the generic Luna tool
+  path until a tool-specific audit projection prevents
+  `tool_runs` from copying the full request, private context, raw
+  transcript, or complete analysis output.
+- Keep `TERRA_MODEL` configurable. Child 4 should begin evaluation
+  with `gpt-5.6-terra` at high reasoning and, only after explicit
+  approval for billable calls, compare representative EricOS
+  analyses with `gpt-5.6-sol` at high reasoning. Choose from
+  measured quality, latency, and token usage rather than the model
+  name.
+- Child 2 must prove additive migrations against both a fresh
+  temporary database and a temporary database matching the current
+  EricOS schema. Review generated SQL before touching the private
+  database.
+
 ## Tool behavior
 
 - Never claim that something was saved until database

@@ -5,4 +5,21 @@ import { drizzle } from "drizzle-orm/node-sqlite";
 const databaseFile =
   process.env.DB_FILE_NAME ?? "../data/ericos.db";
 
-export const db = drizzle(databaseFile);
+export function createDatabase(
+  fileName: string,
+) {
+  return drizzle(fileName);
+}
+
+export type EricOSDatabase = ReturnType<
+  typeof createDatabase
+>;
+
+let defaultDatabase: EricOSDatabase | null = null;
+
+export function getDatabase() {
+  defaultDatabase ??=
+    createDatabase(databaseFile);
+
+  return defaultDatabase;
+}

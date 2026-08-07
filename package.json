@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "concurrently -k -n SERVER,CLIENT \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "build": "npm run build --prefix server && npm run build --prefix client",
-    "typecheck": "npm run typecheck --prefix server"
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client",
+    "test": "npm run test --prefix server"
   },
   "keywords": [],
   "author": "",

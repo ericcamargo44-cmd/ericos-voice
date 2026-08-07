@@ -110,6 +110,7 @@ wakeWordService.on(
   },
 );
 const port = Number(process.env.SERVER_PORT ?? 3001);
+const serverHost = "127.0.0.1";
 const clientOrigin =
   process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
 
@@ -644,7 +645,7 @@ app.get(
     });
   },
 );
-app.listen(port, () => {
+app.listen(port, serverHost, () => {
   console.log(`EricOS server running at http://localhost:${port}`);
 });
 

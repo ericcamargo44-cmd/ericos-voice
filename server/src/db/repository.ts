@@ -6,7 +6,10 @@ import {
     inArray,
   } from "drizzle-orm";
 
-import { db } from "./client.js";
+import {
+  getDatabase,
+  type EricOSDatabase,
+} from "./client.js";
 import {
     projects,
     toolRuns,
@@ -52,7 +55,10 @@ export type RecordToolRunInput = {
     operationId?: string;
   };
 
-export function saveWorkout(input: SaveWorkoutInput) {
+export function saveWorkout(
+  input: SaveWorkoutInput,
+  database: EricOSDatabase = getDatabase(),
+) {
     const now = new Date();
   
     const record: typeof workouts.$inferInsert = {
@@ -72,14 +78,18 @@ export function saveWorkout(input: SaveWorkoutInput) {
       createdAt: now,
     };
   
-    db.insert(workouts).values(record).run();
+    database
+      .insert(workouts)
+      .values(record)
+      .run();
   
     return record;
   }
-  export function findProjectByOperationId(
+export function findProjectByOperationId(
     operationId: string,
+    database: EricOSDatabase = getDatabase(),
   ) {
-    const records = db
+    const records = database
       .select()
       .from(projects)
       .where(eq(projects.operationId, operationId))
@@ -89,10 +99,16 @@ export function saveWorkout(input: SaveWorkoutInput) {
     return records[0] ?? null;
   }
 
-export function saveProject(input: SaveProjectInput) {
+export function saveProject(
+  input: SaveProjectInput,
+  database: EricOSDatabase = getDatabase(),
+) {
   if (input.operationId) {
     const existingProject =
-      findProjectByOperationId(input.operationId);
+      findProjectByOperationId(
+        input.operationId,
+        database,
+      );
 
     if (existingProject) {
       return {
@@ -119,7 +135,10 @@ export function saveProject(input: SaveProjectInput) {
     updatedAt: now,
   };
 
-  db.insert(projects).values(record).run();
+  database
+    .insert(projects)
+    .values(record)
+    .run();
 
   return {
     record,
@@ -127,21 +146,27 @@ export function saveProject(input: SaveProjectInput) {
   };
 }
 
-export function getRecentWorkouts(limit = 20) {
-  return db
+export function getRecentWorkouts(
+  limit = 20,
+  database: EricOSDatabase = getDatabase(),
+) {
+  return database
     .select()
     .from(workouts)
     .orderBy(desc(workouts.createdAt))
     .limit(limit)
     .all();
 }
-export function getActiveProjects(limit = 20) {
+export function getActiveProjects(
+  limit = 20,
+  database: EricOSDatabase = getDatabase(),
+) {
     const activeStatuses: ProjectStatus[] = [
       "captured",
       "active",
     ];
   
-    return db
+    return database
       .select()
       .from(projects)
       .where(
@@ -152,8 +177,11 @@ export function getActiveProjects(limit = 20) {
       .all();
   }
   
-export function getRecentProjects(limit = 20) {
-  return db
+export function getRecentProjects(
+  limit = 20,
+  database: EricOSDatabase = getDatabase(),
+) {
+  return database
     .select()
     .from(projects)
     .orderBy(desc(projects.createdAt))
@@ -162,6 +190,7 @@ export function getRecentProjects(limit = 20) {
 }
 export function recordToolRun(
     input: RecordToolRunInput,
+    database: EricOSDatabase = getDatabase(),
   ) {
     const record: typeof toolRuns.$inferInsert = {
       id: input.id,
@@ -178,13 +207,19 @@ export function recordToolRun(
       completedAt: input.completedAt,
     };
   
-    db.insert(toolRuns).values(record).run();
+    database
+      .insert(toolRuns)
+      .values(record)
+      .run();
   
     return record;
   }
   
-  export function getRecentToolRuns(limit = 50) {
-    return db
+  export function getRecentToolRuns(
+    limit = 50,
+    database: EricOSDatabase = getDatabase(),
+  ) {
+    return database
       .select()
       .from(toolRuns)
       .orderBy(desc(toolRuns.startedAt))
