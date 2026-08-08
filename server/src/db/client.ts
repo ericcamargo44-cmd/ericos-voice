@@ -8,7 +8,11 @@ const databaseFile =
 export function createDatabase(
   fileName: string,
 ) {
-  return drizzle(fileName);
+  const database = drizzle(fileName);
+
+  database.$client.exec("PRAGMA foreign_keys = ON");
+
+  return database;
 }
 
 export type EricOSDatabase = ReturnType<
