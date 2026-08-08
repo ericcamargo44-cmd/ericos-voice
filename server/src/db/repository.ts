@@ -153,7 +153,37 @@ export function getRecentWorkouts(
   return database
     .select()
     .from(workouts)
-    .orderBy(desc(workouts.createdAt))
+    .orderBy(
+      desc(workouts.createdAt),
+      desc(workouts.id),
+    )
+    .limit(limit)
+    .all();
+}
+export function getRecentWorkoutsForContext(
+  limit = 5,
+  database: EricOSDatabase = getDatabase(),
+) {
+  return database
+    .select({
+      id: workouts.id,
+      performedAt: workouts.performedAt,
+      workoutType: workouts.workoutType,
+      durationMinutes: workouts.durationMinutes,
+      basketballMinutes: workouts.basketballMinutes,
+      exercises: workouts.exercises,
+      energyBefore: workouts.energyBefore,
+      energyAfter: workouts.energyAfter,
+      sorenessNotes: workouts.sorenessNotes,
+      painNotes: workouts.painNotes,
+      summary: workouts.summary,
+      createdAt: workouts.createdAt,
+    })
+    .from(workouts)
+    .orderBy(
+      desc(workouts.createdAt),
+      desc(workouts.id),
+    )
     .limit(limit)
     .all();
 }
@@ -172,10 +202,45 @@ export function getActiveProjects(
       .where(
         inArray(projects.status, activeStatuses),
       )
-      .orderBy(desc(projects.updatedAt))
+      .orderBy(
+        desc(projects.updatedAt),
+        desc(projects.id),
+      )
       .limit(limit)
       .all();
   }
+
+export function getActiveProjectsForContext(
+  limit = 5,
+  database: EricOSDatabase = getDatabase(),
+) {
+  const activeStatuses: ProjectStatus[] = [
+    "captured",
+    "active",
+  ];
+
+  return database
+    .select({
+      id: projects.id,
+      name: projects.name,
+      objective: projects.objective,
+      status: projects.status,
+      currentMilestone: projects.currentMilestone,
+      nextAction: projects.nextAction,
+      createdAt: projects.createdAt,
+      updatedAt: projects.updatedAt,
+    })
+    .from(projects)
+    .where(
+      inArray(projects.status, activeStatuses),
+    )
+    .orderBy(
+      desc(projects.updatedAt),
+      desc(projects.id),
+    )
+    .limit(limit)
+    .all();
+}
   
 export function getRecentProjects(
   limit = 20,
