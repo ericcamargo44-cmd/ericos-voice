@@ -47,6 +47,15 @@ import type {
 import {
   resolveTerraWebPolicy,
 } from "./webPolicy.js";
+import {
+  createTerraWebFailureDiagnostic,
+  emptyTerraWebEvidenceDiagnostics,
+  emptyTerraResponseStructureDiagnostics,
+  logTerraWebFailureDiagnostic,
+  type TerraResponseStructureDiagnostics,
+  type TerraWebDiagnosticLogger,
+  type TerraWebFailureStage,
+} from "./webDiagnostics.js";
 
 export type TerraFailure = {
   code: TerraErrorCode | string;
@@ -78,6 +87,7 @@ export type TerraServiceOptions = {
   adapter: TerraModelAdapter;
   config: TerraConfig;
   now?: () => Date;
+  diagnosticLogger?: TerraWebDiagnosticLogger;
 };
 
 export type DefaultTerraServiceOptions = {
@@ -166,6 +176,7 @@ export class TerraService {
   private readonly adapter: TerraModelAdapter;
   private readonly config: TerraConfig;
   private readonly now: () => Date;
+  private readonly diagnosticLogger: TerraWebDiagnosticLogger;
 
   constructor(options: TerraServiceOptions) {
     this.database = options.database;
@@ -173,6 +184,31 @@ export class TerraService {
     this.adapter = options.adapter;
     this.config = options.config;
     this.now = options.now ?? (() => new Date());
+    this.diagnosticLogger = options.diagnosticLogger ?? (() => {});
+  }
+
+  private emitWebDiagnostic(
+    request: Pick<AnalysisRequest, "webMode">,
+    failureStage: TerraWebFailureStage,
+    errorCode: TerraErrorCode,
+    evidence = emptyTerraWebEvidenceDiagnostics,
+    responseStructure: Partial<
+      TerraResponseStructureDiagnostics
+    > = {},
+  ) {
+    try {
+      this.diagnosticLogger(createTerraWebFailureDiagnostic({
+        failureStage,
+        errorCode,
+        webMode: request.webMode,
+        responseStatus: "completed",
+        maxToolCallsConfigured: this.config.maxWebToolCalls,
+        evidence,
+        responseStructure,
+      }));
+    } catch {
+      // Diagnostics must never change the analysis outcome.
+    }
   }
 
   async runTerraAnalysis(
@@ -213,9 +249,19 @@ export class TerraService {
     try {
       resolveTerraWebPolicy(request.webMode, this.config);
     } catch (error) {
+      const terraError = normalizeTerraError(error);
+
+      if (request.webMode !== "off") {
+        this.emitWebDiagnostic(
+          request,
+          "policy",
+          terraError.code,
+        );
+      }
+
       return this.persistFailure(
         analysisId,
-        normalizeTerraError(error),
+        terraError,
       );
     }
 
@@ -264,6 +310,29 @@ export class TerraService {
       );
 
       if (!parsedOutput.success) {
+        this.emitWebDiagnostic(
+          request,
+          "structured_output",
+          "TERRA_INVALID_OUTPUT",
+          modelResult.webDiagnostics,
+          {
+            ...(modelResult.responseDiagnostics ??
+              emptyTerraResponseStructureDiagnostics),
+            outputParsedPresent: true,
+            structuredValidationFailureKind:
+              "schema_validation",
+            structuredValidationIssuePaths: [
+              ...new Set(parsedOutput.error.issues.map((issue) =>
+                issue.path.length > 0
+                  ? issue.path.map(String).join(".")
+                  : "$")),
+            ].slice(0, 20),
+            structuredValidationIssueCodes: [
+              ...new Set(parsedOutput.error.issues.map((issue) =>
+                issue.code)),
+            ].slice(0, 20),
+          },
+        );
         throw new TerraError(
           "TERRA_INVALID_OUTPUT",
           `The Terra output failed validation: ${parsedOutput.error.message}`,
@@ -278,6 +347,12 @@ export class TerraService {
         .safeParse(modelResult.verifiedSources);
 
       if (!parsedSources.success) {
+        this.emitWebDiagnostic(
+          request,
+          "source_extraction",
+          "TERRA_WEB_FAILED",
+          modelResult.webDiagnostics,
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           `Terra returned invalid verified source metadata: ${parsedSources.error.message}`,
@@ -290,6 +365,12 @@ export class TerraService {
       if (request.webMode === "off" &&
           (modelResult.actualWebUsed ||
            verifiedSources.length > 0)) {
+        this.emitWebDiagnostic(
+          request,
+          "source_extraction",
+          "TERRA_WEB_FAILED",
+          modelResult.webDiagnostics,
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           "Terra returned web evidence for a webMode=off request.",
@@ -298,6 +379,12 @@ export class TerraService {
 
       if (!modelResult.actualWebUsed &&
           verifiedSources.length > 0) {
+        this.emitWebDiagnostic(
+          request,
+          "source_extraction",
+          "TERRA_WEB_FAILED",
+          modelResult.webDiagnostics,
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           "Terra returned sources without a completed web search.",
@@ -306,6 +393,12 @@ export class TerraService {
 
       if (modelResult.actualWebUsed &&
           verifiedSources.length === 0) {
+        this.emitWebDiagnostic(
+          request,
+          "no_verified_sources",
+          "TERRA_WEB_FAILED",
+          modelResult.webDiagnostics,
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           "Terra reported completed web research without verifiable sources.",
@@ -314,6 +407,12 @@ export class TerraService {
 
       if (request.webMode === "required" &&
           !modelResult.actualWebUsed) {
+        this.emitWebDiagnostic(
+          request,
+          "no_web_call",
+          "TERRA_WEB_REQUIRED_NOT_USED",
+          modelResult.webDiagnostics,
+        );
         throw new TerraError(
           "TERRA_WEB_REQUIRED_NOT_USED",
           "Terra did not complete the required web research.",
@@ -329,18 +428,30 @@ export class TerraService {
         sources: verifiedSources,
         createdAt: completedAt.toISOString(),
       });
-      const analysis = markAnalysisSucceeded(
-        analysisId,
-        {
-          result,
-          verifiedSources,
-          model: modelResult.model,
-          reasoningEffort: modelResult.reasoningEffort,
-          usage: modelResult.usage,
-          completedAt,
-        },
-        this.database,
-      );
+      let analysis: PersistedAnalysisRun;
+
+      try {
+        analysis = markAnalysisSucceeded(
+          analysisId,
+          {
+            result,
+            verifiedSources,
+            model: modelResult.model,
+            reasoningEffort: modelResult.reasoningEffort,
+            usage: modelResult.usage,
+            completedAt,
+          },
+          this.database,
+        );
+      } catch (error) {
+        this.emitWebDiagnostic(
+          request,
+          "persistence",
+          "TERRA_MODEL_ERROR",
+          modelResult.webDiagnostics,
+        );
+        throw error;
+      }
 
       return {
         state: "succeeded",
@@ -407,5 +518,6 @@ export function createDefaultTerraService(
     adapter,
     config,
     now: options.now,
+    diagnosticLogger: logTerraWebFailureDiagnostic,
   });
 }

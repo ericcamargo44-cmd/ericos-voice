@@ -6,6 +6,7 @@ import { recordToolRun } from "../db/repository.js";
 import {
   getRegisteredTool,
   type ToolAccess,
+  type ToolDefinition,
 } from "./registry.js";
 
 export class ToolNotFoundError extends Error {
@@ -50,17 +51,31 @@ function getErrorMessage(error: unknown): string {
   return "An unknown tool error occurred.";
 }
 
-export async function executeRegisteredTool(
-  toolName: string,
-  rawInput: unknown,
-  source = "voice",
-): Promise<ExecutedToolResult> {
-  const definition = getRegisteredTool(toolName);
-
-  if (!definition) {
-    throw new ToolNotFoundError(toolName);
+function applyAuditProjection(
+  projector: ((value: unknown) => unknown) | undefined,
+  value: unknown,
+) {
+  if (!projector) {
+    return value;
   }
 
+  try {
+    return projector(value);
+  } catch {
+    return {
+      projectionError: true,
+    };
+  }
+}
+
+export type ToolAuditWriter = typeof recordToolRun;
+
+export async function executeToolDefinition(
+  definition: ToolDefinition,
+  rawInput: unknown,
+  source = "voice",
+  writeAudit: ToolAuditWriter = recordToolRun,
+): Promise<ExecutedToolResult> {
   const parsedInput =
     definition.inputSchema.safeParse(rawInput);
 
@@ -84,7 +99,7 @@ export async function executeRegisteredTool(
       performance.now() - startedTime,
     );
 
-    recordToolRun({
+    writeAudit({
       id: runId,
       toolName: definition.name,
       access: definition.access,
@@ -92,8 +107,18 @@ export async function executeRegisteredTool(
         definition.approvalRequired,
       source,
       status: "success",
-      inputJson: serializeForAudit(parsedInput.data),
-      outputJson: serializeForAudit(result),
+      inputJson: serializeForAudit(
+        applyAuditProjection(
+          definition.auditInput,
+          parsedInput.data,
+        ),
+      ),
+      outputJson: serializeForAudit(
+        applyAuditProjection(
+          definition.auditOutput,
+          result,
+        ),
+      ),
       durationMs,
       startedAt,
       completedAt,
@@ -112,7 +137,7 @@ export async function executeRegisteredTool(
       performance.now() - startedTime,
     );
 
-    recordToolRun({
+    writeAudit({
       id: runId,
       toolName: definition.name,
       access: definition.access,
@@ -120,7 +145,12 @@ export async function executeRegisteredTool(
         definition.approvalRequired,
       source,
       status: "error",
-      inputJson: serializeForAudit(parsedInput.data),
+      inputJson: serializeForAudit(
+        applyAuditProjection(
+          definition.auditInput,
+          parsedInput.data,
+        ),
+      ),
       errorMessage: getErrorMessage(error),
       durationMs,
       startedAt,
@@ -129,4 +159,22 @@ export async function executeRegisteredTool(
 
     throw error;
   }
+}
+
+export async function executeRegisteredTool(
+  toolName: string,
+  rawInput: unknown,
+  source = "voice",
+): Promise<ExecutedToolResult> {
+  const definition = getRegisteredTool(toolName);
+
+  if (!definition) {
+    throw new ToolNotFoundError(toolName);
+  }
+
+  return executeToolDefinition(
+    definition,
+    rawInput,
+    source,
+  );
 }

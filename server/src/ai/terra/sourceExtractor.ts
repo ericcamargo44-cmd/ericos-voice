@@ -8,6 +8,25 @@ export type TerraWebEvidence = {
   webSearchFailed: boolean;
   webToolCallCount: number;
   verifiedSources: AnalysisSource[];
+  diagnostics: TerraWebEvidenceDiagnostics;
+};
+
+export type TerraWebEvidenceDiagnostics = {
+  webSearchCallCount: number;
+  completedWebSearchCallCount: number;
+  failedWebSearchCallCount: number;
+  nonCompletedWebSearchCallCount: number;
+  inProgressWebSearchCallCount: number;
+  searchingWebSearchCallCount: number;
+  unknownStatusWebSearchCallCount: number;
+  searchActionCount: number;
+  openPageActionCount: number;
+  findInPageActionCount: number;
+  rawWebSourceCount: number;
+  urlCitationCount: number;
+  verifiedSourceCount: number;
+  rejectedSourceCount: number;
+  duplicateSourceCount: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -17,25 +36,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizeSource(
   titleValue: unknown,
   urlValue: unknown,
-): AnalysisSource | null {
-  if (typeof titleValue !== "string" ||
-      typeof urlValue !== "string") {
+): {
+  source: AnalysisSource;
+  hasExplicitTitle: boolean;
+} | null {
+  if (typeof urlValue !== "string") {
     return null;
   }
 
-  const title = titleValue.trim();
   const rawUrl = urlValue.trim();
 
-  if (!title || title.length > 1_000 ||
-      !rawUrl || rawUrl.length > 2_048) {
+  if (!rawUrl || rawUrl.length > 2_048) {
     return null;
   }
 
   try {
     const parsedUrl = new URL(rawUrl);
 
-    if (parsedUrl.protocol !== "https:" &&
-        parsedUrl.protocol !== "http:") {
+    if (parsedUrl.protocol !== "https:") {
       return null;
     }
 
@@ -47,31 +65,72 @@ function normalizeSource(
       return null;
     }
 
-    return { title, url, domain };
+    const explicitTitle =
+      typeof titleValue === "string"
+        ? titleValue.trim()
+        : "";
+    const hasExplicitTitle =
+      explicitTitle.length > 0 && explicitTitle.length <= 1_000;
+
+    return {
+      source: {
+        title: hasExplicitTitle ? explicitTitle : domain,
+        url,
+        domain,
+      },
+      hasExplicitTitle,
+    };
   } catch {
     return null;
   }
 }
 
 function addSource(
-  sourcesByUrl: Map<string, AnalysisSource>,
+  sourcesByUrl: Map<string, {
+    source: AnalysisSource;
+    hasExplicitTitle: boolean;
+  }>,
   title: unknown,
   url: unknown,
 ) {
-  const source = normalizeSource(title, url);
+  const normalized = normalizeSource(title, url);
 
-  if (source && !sourcesByUrl.has(source.url)) {
-    sourcesByUrl.set(source.url, source);
+  if (!normalized) {
+    return "rejected" as const;
   }
+
+  const existing = sourcesByUrl.get(normalized.source.url);
+
+  if (!existing ||
+      (!existing.hasExplicitTitle && normalized.hasExplicitTitle)) {
+    sourcesByUrl.set(normalized.source.url, normalized);
+    return existing ? "upgraded" as const : "accepted" as const;
+  }
+
+  return "duplicate" as const;
 }
 
 export function extractTerraWebEvidence(
   output: unknown,
 ): TerraWebEvidence {
   const outputItems = Array.isArray(output) ? output : [];
-  const sourcesByUrl = new Map<string, AnalysisSource>();
+  const sourcesByUrl = new Map<string, {
+    source: AnalysisSource;
+    hasExplicitTitle: boolean;
+  }>();
   let webToolCallCount = 0;
   let completedWebCallCount = 0;
+  let failedWebCallCount = 0;
+  let inProgressWebCallCount = 0;
+  let searchingWebCallCount = 0;
+  let unknownStatusWebCallCount = 0;
+  let searchActionCount = 0;
+  let openPageActionCount = 0;
+  let findInPageActionCount = 0;
+  let rawWebSourceCount = 0;
+  let urlCitationCount = 0;
+  let rejectedSourceCount = 0;
+  let duplicateSourceCount = 0;
 
   for (const item of outputItems) {
     if (!isRecord(item)) {
@@ -87,18 +146,54 @@ export function extractTerraWebEvidence(
         completedWebCallCount += 1;
       }
 
+      if (item.status === "failed") {
+        failedWebCallCount += 1;
+      } else if (item.status === "in_progress") {
+        inProgressWebCallCount += 1;
+      } else if (item.status === "searching") {
+        searchingWebCallCount += 1;
+      } else if (!completed) {
+        unknownStatusWebCallCount += 1;
+      }
+
       const action = item.action;
+
+      if (isRecord(action)) {
+        if (action.type === "search") {
+          searchActionCount += 1;
+        } else if (action.type === "open_page") {
+          openPageActionCount += 1;
+        } else if (action.type === "find_in_page") {
+          findInPageActionCount += 1;
+        }
+
+        if (Array.isArray(action.sources)) {
+          rawWebSourceCount += action.sources.length;
+
+          if (!completed) {
+            rejectedSourceCount += action.sources.length;
+          }
+        }
+      }
 
       if (completed &&
           isRecord(action) &&
           Array.isArray(action.sources)) {
         for (const source of action.sources) {
           if (isRecord(source)) {
-            addSource(
+            const result = addSource(
               sourcesByUrl,
               source.title,
               source.url,
             );
+
+            if (result === "rejected") {
+              rejectedSourceCount += 1;
+            } else if (result === "duplicate") {
+              duplicateSourceCount += 1;
+            }
+          } else {
+            rejectedSourceCount += 1;
           }
         }
       }
@@ -120,26 +215,61 @@ export function extractTerraWebEvidence(
       for (const annotation of content.annotations) {
         if (isRecord(annotation) &&
             annotation.type === "url_citation") {
-          addSource(
+          urlCitationCount += 1;
+          const result = addSource(
             sourcesByUrl,
             annotation.title,
             annotation.url,
           );
+
+          if (result === "rejected") {
+            rejectedSourceCount += 1;
+          } else if (result === "duplicate") {
+            duplicateSourceCount += 1;
+          }
         }
       }
     }
   }
 
   const actualWebUsed = completedWebCallCount > 0;
+  const verifiedSources = actualWebUsed
+    ? Array.from(
+        sourcesByUrl.values(),
+        ({ source }) => source,
+      ).slice(0, 100)
+    : [];
+
+  if (!actualWebUsed) {
+    rejectedSourceCount += sourcesByUrl.size;
+  }
 
   return {
     actualWebUsed,
     webSearchAttempted: webToolCallCount > 0,
     webSearchFailed:
-      webToolCallCount > 0 && !actualWebUsed,
+      failedWebCallCount > 0 ||
+      (webToolCallCount > 0 && !actualWebUsed),
     webToolCallCount,
-    verifiedSources: actualWebUsed
-      ? Array.from(sourcesByUrl.values()).slice(0, 100)
-      : [],
+    verifiedSources,
+    diagnostics: {
+      webSearchCallCount: webToolCallCount,
+      completedWebSearchCallCount: completedWebCallCount,
+      failedWebSearchCallCount: failedWebCallCount,
+      nonCompletedWebSearchCallCount:
+        webToolCallCount - completedWebCallCount,
+      inProgressWebSearchCallCount: inProgressWebCallCount,
+      searchingWebSearchCallCount: searchingWebCallCount,
+      unknownStatusWebSearchCallCount:
+        unknownStatusWebCallCount,
+      searchActionCount,
+      openPageActionCount,
+      findInPageActionCount,
+      rawWebSourceCount,
+      urlCitationCount,
+      verifiedSourceCount: verifiedSources.length,
+      rejectedSourceCount,
+      duplicateSourceCount,
+    },
   };
 }

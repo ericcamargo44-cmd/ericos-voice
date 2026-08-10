@@ -7,6 +7,9 @@ import {
     saveProject,
     saveWorkout,
   } from "../db/repository.js";
+import {
+  createAnalysisToolDefinitions,
+} from "./analysisTools.js";
 
 export type ToolAccess = "read" | "write";
 
@@ -19,6 +22,8 @@ export type ToolDefinition = {
   execute: (
     input: unknown,
   ) => unknown | Promise<unknown>;
+  auditInput?: (input: unknown) => unknown;
+  auditOutput?: (output: unknown) => unknown;
 };
 
 const emptyInputSchema = z.object({}).strict();
@@ -322,6 +327,7 @@ const toolRegistry: Record<string, ToolDefinition> = {
       return getRecentProjects(parsedInput.limit);
     },
   },
+  ...createAnalysisToolDefinitions(),
 };
 
 export function getRegisteredTool(

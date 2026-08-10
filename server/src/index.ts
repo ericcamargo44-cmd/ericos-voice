@@ -13,6 +13,13 @@ import express, {
 import { z } from "zod";
 
 import {
+  toCompletedAnalysisResult,
+} from "./analysis/presentation.js";
+import {
+  getAnalysisById,
+} from "./db/analysisRepository.js";
+
+import {
     getRecentProjects,
     getRecentToolRuns,
     getRecentWorkouts,
@@ -125,6 +132,8 @@ const projectSchema = z.object({
   rawTranscript: z.string().trim().max(6000).optional(),
 });
 
+const analysisIdSchema = z.string().trim().min(1).max(200);
+
 app.use(
   cors({
     origin: clientOrigin,
@@ -143,6 +152,21 @@ function getIdleTimeoutSeconds(): number {
   }
 
   return Math.max(15, configuredValue);
+}
+
+function getTerraTimeoutMs(): number {
+  const configuredValue = Number(
+    process.env.TERRA_TIMEOUT_MS ?? 120_000,
+  );
+
+  if (!Number.isFinite(configuredValue)) {
+    return 120_000;
+  }
+
+  return Math.min(
+    150_000,
+    Math.max(1_000, Math.floor(configuredValue)),
+  );
 }
 
 app.get("/health", (_request: Request, response: Response) => {
@@ -253,6 +277,8 @@ app.post(
           model,
           idleTimeoutSeconds:
             getIdleTimeoutSeconds(),
+          terraTimeoutMs:
+            getTerraTimeoutMs(),
   
           leaseId: lease.leaseId,
           guard: lease.guard,
@@ -467,6 +493,55 @@ app.get(
     }
   },
 );
+app.get(
+  "/api/analyses/:analysisId",
+  (
+    request: Request<{ analysisId: string }>,
+    response: Response,
+  ) => {
+    try {
+      const parsedAnalysisId = analysisIdSchema.safeParse(
+        request.params.analysisId,
+      );
+
+      if (!parsedAnalysisId.success) {
+        response.status(400).json({
+          error: "Invalid analysis ID.",
+        });
+        return;
+      }
+
+      const analysis = getAnalysisById(
+        parsedAnalysisId.data,
+      );
+
+      if (!analysis) {
+        response.status(404).json({
+          error: "Analysis not found.",
+        });
+        return;
+      }
+
+      const result = toCompletedAnalysisResult(analysis);
+
+      if (!result) {
+        response.status(409).json({
+          error: "Analysis is not complete.",
+          status: analysis.status,
+        });
+        return;
+      }
+
+      response.status(200).json({ result });
+    } catch (error) {
+      console.error("Analysis retrieval failed:", error);
+      response.status(500).json({
+        error: "Unable to retrieve the analysis.",
+      });
+    }
+  },
+);
+
 app.get(
     "/api/tools",
     (_request: Request, response: Response) => {

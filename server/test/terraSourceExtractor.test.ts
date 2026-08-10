@@ -22,6 +22,14 @@ test("Terra source extraction trusts completed web calls and response annotation
             title: "Search metadata title",
             url: "https://metadata.example/source#fragment",
           },
+          {
+            type: "url",
+            url: "not a valid URL",
+          },
+          {
+            type: "url",
+            url: "http://insecure.example/source",
+          },
         ],
       },
     },
@@ -60,6 +68,11 @@ test("Terra source extraction trusts completed web calls and response annotation
             },
             {
               type: "url_citation",
+              title: "Verified metadata citation",
+              url: "https://metadata.example/no-title#citation",
+            },
+            {
+              type: "url_citation",
               title: "Unsafe protocol",
               url: "javascript:alert(1)",
             },
@@ -80,9 +93,31 @@ test("Terra source extraction trusts completed web calls and response annotation
 
   assert.equal(evidence.actualWebUsed, true);
   assert.equal(evidence.webSearchAttempted, true);
-  assert.equal(evidence.webSearchFailed, false);
+  assert.equal(evidence.webSearchFailed, true);
   assert.equal(evidence.webToolCallCount, 2);
+  assert.deepEqual(evidence.diagnostics, {
+    webSearchCallCount: 2,
+    completedWebSearchCallCount: 1,
+    failedWebSearchCallCount: 1,
+    nonCompletedWebSearchCallCount: 1,
+    inProgressWebSearchCallCount: 0,
+    searchingWebSearchCallCount: 0,
+    unknownStatusWebSearchCallCount: 0,
+    searchActionCount: 2,
+    openPageActionCount: 0,
+    findInPageActionCount: 0,
+    rawWebSourceCount: 5,
+    urlCitationCount: 5,
+    verifiedSourceCount: 4,
+    rejectedSourceCount: 4,
+    duplicateSourceCount: 1,
+  });
   assert.deepEqual(evidence.verifiedSources, [
+    {
+      title: "Verified metadata citation",
+      url: "https://metadata.example/no-title",
+      domain: "metadata.example",
+    },
     {
       title: "Search metadata title",
       url: "https://metadata.example/source",
@@ -92,6 +127,11 @@ test("Terra source extraction trusts completed web calls and response annotation
       title: "Verified citation",
       url: "https://verified.example/report",
       domain: "verified.example",
+    },
+    {
+      title: "missing-title.example",
+      url: "https://missing-title.example/",
+      domain: "missing-title.example",
     },
   ]);
 });
@@ -125,4 +165,21 @@ test("Terra source extraction never accepts citations without a completed web ca
   assert.equal(evidence.webSearchAttempted, true);
   assert.equal(evidence.webSearchFailed, true);
   assert.deepEqual(evidence.verifiedSources, []);
+  assert.deepEqual(evidence.diagnostics, {
+    webSearchCallCount: 1,
+    completedWebSearchCallCount: 0,
+    failedWebSearchCallCount: 1,
+    nonCompletedWebSearchCallCount: 1,
+    inProgressWebSearchCallCount: 0,
+    searchingWebSearchCallCount: 0,
+    unknownStatusWebSearchCallCount: 0,
+    searchActionCount: 1,
+    openPageActionCount: 0,
+    findInPageActionCount: 0,
+    rawWebSourceCount: 0,
+    urlCitationCount: 1,
+    verifiedSourceCount: 0,
+    rejectedSourceCount: 1,
+    duplicateSourceCount: 0,
+  });
 });

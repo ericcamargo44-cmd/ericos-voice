@@ -25,6 +25,7 @@ import {
 } from "./serialization.js";
 import {
   extractTerraWebEvidence,
+  type TerraWebEvidence,
 } from "./sourceExtractor.js";
 import type {
   TerraAdapterInput,
@@ -33,8 +34,185 @@ import type {
 import {
   resolveTerraWebPolicy,
 } from "./webPolicy.js";
+import {
+  createTerraWebFailureDiagnostic,
+  emptyTerraWebEvidenceDiagnostics,
+  emptyTerraResponseStructureDiagnostics,
+  logTerraWebFailureDiagnostic,
+  type TerraResponseStructureDiagnostics,
+  type TerraWebDiagnosticLogger,
+  type TerraWebFailureStage,
+  type TerraWebResponseStatus,
+} from "./webDiagnostics.js";
 
-type TerraResponsesClient = Pick<OpenAI, "responses">;
+type TerraResponsesClient = {
+  responses: Pick<OpenAI["responses"], "create">;
+};
+
+class TerraStructuredOutputError extends Error {
+  readonly diagnostics: Pick<
+    TerraResponseStructureDiagnostics,
+    | "structuredValidationFailureKind"
+    | "structuredValidationIssuePaths"
+    | "structuredValidationIssueCodes"
+  >;
+
+  constructor(
+    message: string,
+    diagnostics: TerraStructuredOutputError["diagnostics"],
+    options: { cause?: unknown } = {},
+  ) {
+    super(message, { cause: options.cause });
+    this.name = "TerraStructuredOutputError";
+    this.diagnostics = diagnostics;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function inspectResponseStructure(
+  response: {
+    output: unknown;
+    incomplete_details?: { reason?: unknown } | null;
+  },
+): TerraResponseStructureDiagnostics {
+  const output = Array.isArray(response.output)
+    ? response.output
+    : [];
+  let assistantMessageCount = 0;
+  let outputTextPresent = false;
+  let refusalPresent = false;
+
+  for (const item of output) {
+    if (!isRecord(item) || item.type !== "message") {
+      continue;
+    }
+
+    assistantMessageCount += 1;
+
+    if (!Array.isArray(item.content)) {
+      continue;
+    }
+
+    for (const content of item.content) {
+      if (!isRecord(content)) {
+        continue;
+      }
+
+      outputTextPresent ||= content.type === "output_text" &&
+        typeof content.text === "string";
+      refusalPresent ||= content.type === "refusal";
+    }
+  }
+
+  const incompleteReason =
+    response.incomplete_details?.reason;
+
+  return {
+    ...emptyTerraResponseStructureDiagnostics,
+    sdkCallReturnedResponse: true,
+    responseOutputItemCount: output.length,
+    outputTextPresent,
+    refusalPresent,
+    assistantMessageCount,
+    responseIncompleteReason:
+      incompleteReason === "max_output_tokens" ||
+      incompleteReason === "content_filter"
+        ? incompleteReason
+        : response.incomplete_details
+          ? "unknown"
+          : null,
+  };
+}
+
+function getStructuredOutputText(output: unknown): string {
+  if (Array.isArray(output)) {
+    for (const item of output) {
+      if (!isRecord(item) || item.type !== "message" ||
+          !Array.isArray(item.content)) {
+        continue;
+      }
+
+      for (const content of item.content) {
+        if (isRecord(content) &&
+            content.type === "output_text" &&
+            typeof content.text === "string") {
+          return content.text;
+        }
+      }
+    }
+  }
+
+  throw new TerraStructuredOutputError(
+    "The Terra response did not contain structured output text.",
+    {
+      structuredValidationFailureKind:
+        "missing_parsed_output",
+      structuredValidationIssuePaths: [],
+      structuredValidationIssueCodes: [],
+    },
+  );
+}
+
+function parseStructuredOutput(output: unknown) {
+  const text = getStructuredOutputText(output);
+  let parsedJson: unknown;
+
+  try {
+    parsedJson = JSON.parse(text);
+  } catch (error) {
+    throw new TerraStructuredOutputError(
+      "The Terra response contained invalid structured JSON.",
+      {
+        structuredValidationFailureKind: "json_syntax",
+        structuredValidationIssuePaths: [],
+        structuredValidationIssueCodes: ["invalid_json"],
+      },
+      { cause: error },
+    );
+  }
+
+  const parsed = terraModelOutputSchema.safeParse(parsedJson);
+
+  if (!parsed.success) {
+    throw new TerraStructuredOutputError(
+      "The Terra response failed the application schema.",
+      {
+        structuredValidationFailureKind: "schema_validation",
+        structuredValidationIssuePaths: [
+          ...new Set(parsed.error.issues.map((issue) =>
+            issue.path.length > 0
+              ? issue.path.map(String).join(".")
+              : "$")),
+        ].slice(0, 20),
+        structuredValidationIssueCodes: [
+          ...new Set(parsed.error.issues.map((issue) => issue.code)),
+        ].slice(0, 20),
+      },
+      { cause: parsed.error },
+    );
+  }
+
+  return parsed.data;
+}
+
+function normalizeResponseStatus(
+  value: unknown,
+): TerraWebResponseStatus {
+  switch (value) {
+    case "completed":
+    case "failed":
+    case "incomplete":
+    case "cancelled":
+    case "queued":
+    case "in_progress":
+      return value;
+    default:
+      return "unknown";
+  }
+}
 
 function extractUsage(
   usage: {
@@ -88,15 +266,21 @@ function findRefusal(
 export class OpenAITerraAdapter implements TerraModelAdapter {
   private readonly config: TerraConfig;
   private readonly client: TerraResponsesClient;
+  private readonly diagnosticLogger: TerraWebDiagnosticLogger;
 
   constructor(
     config: TerraConfig,
     options: {
       apiKey?: string;
       client?: TerraResponsesClient;
+      diagnosticLogger?: TerraWebDiagnosticLogger;
     } = {},
   ) {
     this.config = config;
+    this.diagnosticLogger = options.diagnosticLogger ??
+      (options.client
+        ? () => {}
+        : logTerraWebFailureDiagnostic);
 
     if (options.client) {
       this.client = options.client;
@@ -121,6 +305,45 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
   }
 
   async analyze(input: TerraAdapterInput) {
+    let webEvidence: TerraWebEvidence = {
+      actualWebUsed: false,
+      webSearchAttempted: false,
+      webSearchFailed: false,
+      webToolCallCount: 0,
+      verifiedSources: [],
+      diagnostics: emptyTerraWebEvidenceDiagnostics,
+    };
+    let responseStatus: TerraWebResponseStatus = "unknown";
+    let responseStructure: TerraResponseStructureDiagnostics = {
+      ...emptyTerraResponseStructureDiagnostics,
+    };
+    let diagnosticLogged = false;
+
+    const emitWebDiagnostic = (
+      failureStage: TerraWebFailureStage,
+      errorCode: TerraError["code"],
+    ) => {
+      if (input.request.webMode === "off") {
+        return;
+      }
+
+      diagnosticLogged = true;
+
+      try {
+        this.diagnosticLogger(createTerraWebFailureDiagnostic({
+          failureStage,
+          errorCode,
+          webMode: input.request.webMode,
+          responseStatus,
+          maxToolCallsConfigured: this.config.maxWebToolCalls,
+          evidence: webEvidence.diagnostics,
+          responseStructure,
+        }));
+      } catch {
+        // Diagnostics must never change the analysis outcome.
+      }
+    };
+
     try {
       const webPolicy = resolveTerraWebPolicy(
         input.request.webMode,
@@ -141,7 +364,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
             ],
           }
         : {};
-      const response = await this.client.responses.parse({
+      const response = await this.client.responses.create({
         model: this.config.model,
         instructions: buildTerraInstructions(
           input.request.webMode,
@@ -167,10 +390,16 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         timeout: this.config.timeoutMs,
         maxRetries: 0,
       });
+      responseStatus = normalizeResponseStatus(response.status);
+      responseStructure = inspectResponseStructure(response);
+      webEvidence = webPolicy.exposeWebSearch
+        ? extractTerraWebEvidence(response.output)
+        : webEvidence;
 
       const refusal = findRefusal(response.output);
 
       if (refusal) {
+        emitWebDiagnostic("model_refusal", "TERRA_REFUSAL");
         throw new TerraError(
           "TERRA_REFUSAL",
           `The model refused the Terra request: ${refusal}`,
@@ -182,38 +411,29 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
           response.error?.message ??
           response.status;
 
+        emitWebDiagnostic(
+          "response_incomplete",
+          "TERRA_MODEL_ERROR",
+        );
         throw new TerraError(
           "TERRA_MODEL_ERROR",
           `The Terra response did not complete: ${detail}.`,
         );
       }
 
-      if (response.output_parsed === null) {
-        throw new TerraError(
-          "TERRA_INVALID_OUTPUT",
-          "The Terra response did not contain parsed structured output.",
-        );
-      }
-
-      const webEvidence = webPolicy.exposeWebSearch
-        ? extractTerraWebEvidence(response.output)
-        : {
-            actualWebUsed: false,
-            webSearchAttempted: false,
-            webSearchFailed: false,
-            webToolCallCount: 0,
-            verifiedSources: [],
-          };
-
-      if (webEvidence.webToolCallCount >
-          webPolicy.maxWebToolCalls) {
-        throw new TerraError(
-          "TERRA_WEB_FAILED",
-          "The Terra response exceeded the configured web tool call limit.",
-        );
-      }
+      const parsedOutput = parseStructuredOutput(response.output);
+      responseStructure = {
+        ...responseStructure,
+        outputParsedPresent: true,
+      };
 
       if (webEvidence.webSearchFailed) {
+        emitWebDiagnostic(
+          webEvidence.diagnostics.failedWebSearchCallCount > 0
+            ? "web_call_failed"
+            : "no_completed_web_call",
+          "TERRA_WEB_FAILED",
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           "The Terra response contained a web search call that did not complete.",
@@ -222,6 +442,10 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
 
       if (webPolicy.requireWebSearch &&
           !webEvidence.actualWebUsed) {
+        emitWebDiagnostic(
+          "no_web_call",
+          "TERRA_WEB_REQUIRED_NOT_USED",
+        );
         throw new TerraError(
           "TERRA_WEB_REQUIRED_NOT_USED",
           "The Terra response completed without the required web search call.",
@@ -230,6 +454,10 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
 
       if (webEvidence.actualWebUsed &&
           webEvidence.verifiedSources.length === 0) {
+        emitWebDiagnostic(
+          "no_verified_sources",
+          "TERRA_WEB_FAILED",
+        );
         throw new TerraError(
           "TERRA_WEB_FAILED",
           "The Terra web search returned no verifiable source metadata.",
@@ -242,9 +470,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         );
 
       return {
-        output: terraModelOutputSchema.parse(
-          response.output_parsed,
-        ),
+        output: parsedOutput,
         model: response.model,
         reasoningEffort: responseReasoningEffort.success
           ? responseReasoningEffort.data
@@ -253,13 +479,33 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         responseId: response.id,
         actualWebUsed: webEvidence.actualWebUsed,
         verifiedSources: webEvidence.verifiedSources,
+        webDiagnostics: webEvidence.diagnostics,
+        responseDiagnostics: responseStructure,
       };
     } catch (error) {
       if (error instanceof TerraError) {
+        if (!diagnosticLogged) {
+          const failureStage: TerraWebFailureStage =
+            error.code === "TERRA_WEB_DISABLED"
+              ? "policy"
+              : error.code === "TERRA_INVALID_OUTPUT"
+                ? "structured_output"
+                : error.code === "TERRA_REFUSAL"
+                  ? "model_refusal"
+                  : error.code === "TERRA_WEB_REQUIRED_NOT_USED"
+                    ? "no_web_call"
+                    : error.code === "TERRA_WEB_FAILED"
+                      ? "unknown"
+                      : "request_failed";
+
+          emitWebDiagnostic(failureStage, error.code);
+        }
+
         throw error;
       }
 
       if (input.signal.aborted) {
+        emitWebDiagnostic("request_failed", "TERRA_TIMEOUT");
         throw new TerraError(
           "TERRA_TIMEOUT",
           "The Terra request was aborted by its timeout.",
@@ -267,15 +513,53 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         );
       }
 
-      if (error instanceof z.ZodError ||
-          error instanceof SyntaxError) {
+      if (error instanceof TerraStructuredOutputError) {
+        responseStructure = {
+          ...responseStructure,
+          ...error.diagnostics,
+        };
+        emitWebDiagnostic(
+          "structured_output",
+          "TERRA_INVALID_OUTPUT",
+        );
         throw new TerraError(
           "TERRA_INVALID_OUTPUT",
-          `The Terra response failed structured validation: ${error.message}`,
+          error.message,
           { cause: error },
         );
       }
 
+      if (error instanceof z.ZodError ||
+          error instanceof SyntaxError) {
+        responseStructure = {
+          ...responseStructure,
+          sdkParseThrew: true,
+          structuredValidationFailureKind: "sdk_parse_threw",
+          structuredValidationIssuePaths:
+            error instanceof z.ZodError
+              ? [...new Set(error.issues.map((issue) =>
+                  issue.path.length > 0
+                    ? issue.path.map(String).join(".")
+                    : "$"))].slice(0, 20)
+              : [],
+          structuredValidationIssueCodes:
+            error instanceof z.ZodError
+              ? [...new Set(error.issues.map((issue) =>
+                  issue.code))].slice(0, 20)
+              : ["invalid_json"],
+        };
+        emitWebDiagnostic(
+          "structured_output",
+          "TERRA_INVALID_OUTPUT",
+        );
+        throw new TerraError(
+          "TERRA_INVALID_OUTPUT",
+          "The SDK failed before returning a parsed Terra response.",
+          { cause: error },
+        );
+      }
+
+      emitWebDiagnostic("request_failed", "TERRA_MODEL_ERROR");
       throw new TerraError(
         "TERRA_MODEL_ERROR",
         error instanceof Error

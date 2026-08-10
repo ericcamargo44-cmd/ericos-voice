@@ -13,6 +13,9 @@ const expectedMetadata = {
   get_recent_workouts: "read",
   create_project: "write",
   get_recent_projects: "read",
+  run_deep_analysis: "read",
+  get_recent_analyses: "read",
+  get_analysis: "read",
 } as const;
 
 test("registered tools expose stable access metadata", () => {
@@ -127,4 +130,24 @@ test("recent-record schemas enforce their limit", () => {
     }).success,
     false,
   );
+});
+
+test("deep analysis schema uses approved Child 2 routing values", () => {
+  const analysis = getRegisteredTool("run_deep_analysis");
+
+  assert.ok(analysis);
+  assert.equal(analysis.inputSchema.safeParse({
+    request: "Analyze the deterministic fixture workouts.",
+    analysisType: "analysis",
+    domains: ["workouts"],
+    webMode: "off",
+    operationId: "fixture-analysis-operation",
+  }).success, true);
+  assert.equal(analysis.inputSchema.safeParse({
+    request: "Analyze the deterministic fixture workouts.",
+    analysisType: "analysis",
+    domains: ["workouts"],
+    webMode: "sometimes",
+    operationId: "fixture-analysis-operation",
+  }).success, false);
 });

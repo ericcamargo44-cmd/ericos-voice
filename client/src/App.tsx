@@ -8,6 +8,17 @@ import {
 import { z } from "zod";
 
 import "./App.css";
+import {
+  AnalysisActivityGate,
+  AnalysisOperationIdStore,
+  hasSufficientAnalysisWindow,
+} from "./lib/analysis";
+import {
+  createAnalysisRealtimeTools,
+} from "./lib/analysisRealtimeTools";
+import type {
+  AnalysisResult,
+} from "./types/analysis";
 const HANDS_FREE_STORAGE_KEY =
   "ericos:hands-free-armed";
   const CLIENT_ID_STORAGE_KEY =
@@ -55,7 +66,8 @@ type SkillName =
   | "General"
   | "Morning Briefing"
   | "Workout Coach"
-  | "Project Manager";
+  | "Project Manager"
+  | "Deep Analysis";
 
 type DisplayMessage = {
   id: string;
@@ -67,6 +79,7 @@ type SessionResponse = {
   clientSecret?: string;
   model?: string;
   idleTimeoutSeconds?: number;
+  terraTimeoutMs?: number;
   leaseId?: string;
   guard?: RealtimeGuardSnapshot;
   error?: string;
@@ -224,6 +237,7 @@ function getFriendlyErrorMessage(
 async function postJson<T>(
   path: string,
   body: Record<string, unknown>,
+  timeoutMs = 8_000,
 ): Promise<T> {
   const response =
     await fetchWithTimeout(
@@ -236,6 +250,7 @@ async function postJson<T>(
         },
         body: JSON.stringify(body),
       },
+      timeoutMs,
     );
 
   return readJsonResponse<T>(
@@ -246,14 +261,28 @@ async function postJson<T>(
 async function callTool<T>(
   toolName: string,
   input: Record<string, unknown>,
+  timeoutMs = 8_000,
 ): Promise<T> {
   const execution =
     await postJson<ToolExecutionResponse<T>>(
       `/api/tools/${toolName}`,
       input,
+      timeoutMs,
     );
 
   return execution.result;
+}
+
+async function fetchAnalysisResult(
+  analysisId: string,
+) {
+  const response = await fetchWithTimeout(
+    `${API_BASE_URL}/api/analyses/${encodeURIComponent(analysisId)}`,
+  );
+
+  return readJsonResponse<{
+    result: AnalysisResult;
+  }>(response);
 }
 
 function convertHistoryItem(
@@ -354,6 +383,17 @@ const hardSessionTimerRef =
     ReturnType<typeof setTimeout>
     | null
   >(null);
+const hardSessionDeadlineRef =
+  useRef<number | null>(null);
+const terraTimeoutMsRef = useRef(120_000);
+const analysisActivityRef = useRef(
+  new AnalysisActivityGate(),
+);
+const analysisOperationIdsRef = useRef(
+  new AnalysisOperationIdStore(
+    () => crypto.randomUUID(),
+  ),
+);
 
   const [
     realtimeGuard,
@@ -399,6 +439,12 @@ const [projectsLoading, setProjectsLoading] =
 
 const [workoutsLoading, setWorkoutsLoading] =
   useState(false);
+  const [analysisInFlight, setAnalysisInFlight] =
+    useState(false);
+  const [latestAnalysis, setLatestAnalysis] =
+    useState<AnalysisResult | null>(null);
+  const [analysisError, setAnalysisError] =
+    useState("");
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [noticeMessage, setNoticeMessage] = useState("");
@@ -539,6 +585,7 @@ const [workoutsLoading, setWorkoutsLoading] =
     
   ) {
     clearHardSessionTimer();
+    hardSessionDeadlineRef.current = null;
 void releaseRealtimeLease();
     clearIdleTimer();
     clearAssistantUnmuteTimer();
@@ -549,6 +596,7 @@ void releaseRealtimeLease();
 
     setStatus(nextStatus);
     setActiveSkill("General");
+    analysisOperationIdsRef.current.clear();
 
     if (notice) {
       setNoticeMessage(notice);
@@ -558,11 +606,13 @@ void releaseRealtimeLease();
   function resetIdleTimer() {
     clearIdleTimer();
 
-    idleTimerRef.current = setTimeout(() => {
-      closeConversation(
-        "Session closed automatically after 45 seconds of inactivity.",
-      );
-    }, idleTimeoutMsRef.current);
+    analysisActivityRef.current.scheduleIdleTimer(() => {
+      idleTimerRef.current = setTimeout(() => {
+        closeConversation(
+          "Session closed automatically after 45 seconds of inactivity.",
+        );
+      }, idleTimeoutMsRef.current);
+    });
   }
   async function loadRealtimeGuard() {
     try {
@@ -652,6 +702,7 @@ void releaseRealtimeLease();
       !handsFreeArmed ||
       !conversationIsClosed ||
       !wakeListenerNeedsRestart ||
+      analysisInFlight ||
       sessionRef.current
     ) {
       return;
@@ -668,6 +719,7 @@ void releaseRealtimeLease();
     handsFreeArmed,
     status,
     wakeListenerState,
+    analysisInFlight,
   ]);
   useEffect(() => {
     return () => {
@@ -1049,6 +1101,8 @@ void releaseRealtimeLease();
     idleTimeoutMsRef.current =
       (data.idleTimeoutSeconds ?? 45) *
       1_000;
+    terraTimeoutMsRef.current =
+      data.terraTimeoutMs ?? 120_000;
 
       const morningBriefingTool = tool({
         name: "get_morning_briefing",
@@ -1417,6 +1471,62 @@ setActiveSkill("Workout Coach");
         },
       });
 
+      const {
+        runDeepAnalysisTool,
+        getRecentAnalysesTool,
+        getAnalysisTool,
+      } = createAnalysisRealtimeTools({
+        canStartAnalysis: () =>
+          hasSufficientAnalysisWindow(
+            hardSessionDeadlineRef.current,
+            Date.now(),
+            terraTimeoutMsRef.current,
+          ),
+        getOperationId: (input) => {
+          const logicalRequestId =
+            lastRoutedUserMessageRef.current ??
+            `fallback:${input.request.trim().toLowerCase()}`;
+
+          return analysisOperationIdsRef.current.getOrCreate(
+            logicalRequestId,
+            input,
+          );
+        },
+        beginAnalysis: () => {
+          analysisActivityRef.current.begin(clearIdleTimer);
+          setAnalysisInFlight(true);
+          setAnalysisError("");
+          setActiveSkill("Deep Analysis");
+          setStatus("Thinking");
+        },
+        finishAnalysis: () => {
+          analysisActivityRef.current.finish(() => {
+            if (sessionRef.current === session) {
+              resetIdleTimer();
+            }
+          });
+          setAnalysisInFlight(
+            analysisActivityRef.current.isInFlight,
+          );
+        },
+        runAnalysis: (input, operationId) =>
+          callTool(
+            "run_deep_analysis",
+            { ...input, operationId },
+            terraTimeoutMsRef.current + 5_000,
+          ),
+        loadAnalysis: async (analysisId) =>
+          (await fetchAnalysisResult(analysisId)).result,
+        preserveAnalysis: setLatestAnalysis,
+        setAnalysisError,
+        normalizeError: getFriendlyErrorMessage,
+        recordReadActivity: resetIdleTimer,
+        getRecentAnalyses: (limit) =>
+          callTool("get_recent_analyses", { limit }),
+        getAnalysis: (analysisId) =>
+          callTool("get_analysis", { analysisId }),
+      });
+
       const agent = new RealtimeAgent({
         name: "EricOS",
         instructions: `
@@ -1428,8 +1538,10 @@ GENERAL STYLE
 - Ask no more than one question at a time.
 - Be practical, direct, and willing to challenge weak reasoning.
 - Never claim something was saved unless the relevant tool succeeds.
+- TOOL-CALL SILENCE RULE: when any tool is needed, your first response action must be the tool call. Emit no speech or text before it and do not narrate tool progress while it runs.
 
 ROUTING RULES
+- Answer greetings, casual conversation, simple explanations, straightforward stable general knowledge, and very simple reasoning directly without tools. For example, answer "What's a REST API?" directly and do not call Terra.
 - If Eric explicitly says "morning briefing" or asks to be briefed on his day, call get_morning_briefing before answering.
 - If Eric explicitly says "workout check-in," asks to log his workout, or asks to record a workout report, call save_workout_checkin exactly once before confirming that it was saved.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
@@ -1440,8 +1552,22 @@ ROUTING RULES
 - Do not say phrases such as "let me check," "let me pull that up," or "one moment" before a tool call.
 - After the tool returns, give one complete answer rather than beginning the answer twice.
 
+DEEP ANALYSIS
+- Call run_deep_analysis only for substantial reasoning: analysis across multiple saved records, personalized recommendations or plans based on EricOS history, comparisons of saved projects, pattern detection, "based on my recent...", "analyze...", or "what should I change and why?"
+- For analysis of workouts, projects, daily context, or other saved personal history, use webMode=off. This is the default Terra mode.
+- Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
+- Do not call Terra for timeless explanations or casual conversation.
+- Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
+- Use webMode=auto only when current external information may materially help and there is a concrete reason not to use required. Never make auto the default.
+- Never use web research for ordinary workout analysis, project comparison, saved-history planning, or local record retrieval.
+- Reuse the user's request faithfully in the request field. Do not include raw transcripts or invent private facts.
+- When run_deep_analysis is needed, call it immediately without a spoken preamble. Do not say "let me check," "I'll pull together," or narrate that research is still running; wait for the tool result.
+- After success, speak the returned spokenSummary naturally. Do not read source URLs or request the full written answer through Realtime.
+- If the compact result has ok=false and responseMode is not "failure_only", explain the safe failure message and never claim the analysis succeeded.
+- If requiredResearchFailed=true, doNotAnswerFromGeneralKnowledge=true, terminalFailure=true, or responseMode="failure_only", the required current-source request remains failed. Speak the provided message exactly and STOP. Add no examples, categories, facts, questions, or other elaboration. Do not answer from memory and do not begin a non-current overview unless Eric makes a new request for one.
+- If Eric asks what the last analysis said, use get_recent_analyses instead of starting Terra again. get_analysis retrieves one known analysis ID and also never starts Terra.
+
 MORNING BRIEFING
-- Clearly mention that Google Calendar is not connected yet.
 - Read the priorities naturally rather than reading raw JSON.
 - Finish with one suggested first action.
 
@@ -1477,6 +1603,9 @@ External actions are not enabled yet.
           getRecentWorkoutsTool,
           createProjectTool,
           getActiveProjectsTool,
+          runDeepAnalysisTool,
+          getRecentAnalysesTool,
+          getAnalysisTool,
         ],
       });
 
@@ -1639,6 +1768,8 @@ External actions are not enabled yet.
       const maximumSessionSeconds =
         data.guard?.maxSessionSeconds ??
         180;
+      hardSessionDeadlineRef.current =
+        Date.now() + maximumSessionSeconds * 1_000;
       
       hardSessionTimerRef.current =
         setTimeout(() => {
@@ -1673,7 +1804,12 @@ External actions are not enabled yet.
   }
 
   return (
-    <main className="app-shell">
+    <main
+      className="app-shell"
+      data-analysis-in-flight={analysisInFlight}
+      data-latest-analysis-id={latestAnalysis?.id ?? ""}
+      data-analysis-error={analysisError ? "true" : "false"}
+    >
       <section className="assistant-card">
         <header>
           <p className="eyebrow">Desktop voice assistant</p>
@@ -2035,4 +2171,3 @@ function getOrCreateClientId() {
 }
 
 export default App;
-

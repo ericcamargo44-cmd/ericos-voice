@@ -11,6 +11,12 @@ import type {
 import type {
   TerraReasoningEffort,
 } from "./config.js";
+import type {
+  TerraWebEvidenceDiagnostics,
+} from "./sourceExtractor.js";
+import type {
+  TerraResponseStructureDiagnostics,
+} from "./webDiagnostics.js";
 
 export type TerraAdapterInput = {
   request: ContextAnalysisRequest;
@@ -26,6 +32,8 @@ export type TerraModelResult = {
   responseId?: string;
   actualWebUsed: boolean;
   verifiedSources: AnalysisSource[];
+  webDiagnostics?: TerraWebEvidenceDiagnostics;
+  responseDiagnostics?: TerraResponseStructureDiagnostics;
 };
 
 export interface TerraModelAdapter {

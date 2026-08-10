@@ -37,6 +37,7 @@ export {
 } from "./sourceExtractor.js";
 export type {
   TerraWebEvidence,
+  TerraWebEvidenceDiagnostics,
 } from "./sourceExtractor.js";
 export {
   buildTerraRequestRepresentation,
@@ -63,3 +64,21 @@ export {
 export type {
   TerraWebPolicy,
 } from "./webPolicy.js";
+export {
+  createTerraWebFailureDiagnostic,
+  emptyTerraWebEvidenceDiagnostics,
+  emptyTerraResponseStructureDiagnostics,
+  hasTerraWebToolCallLimitReached,
+  logTerraWebFailureDiagnostic,
+  terraStructuredValidationFailureKinds,
+  terraWebFailureStages,
+} from "./webDiagnostics.js";
+export type {
+  TerraResponseIncompleteReason,
+  TerraResponseStructureDiagnostics,
+  TerraStructuredValidationFailureKind,
+  TerraWebDiagnosticLogger,
+  TerraWebFailureDiagnostic,
+  TerraWebFailureStage,
+  TerraWebResponseStatus,
+} from "./webDiagnostics.js";

@@ -58,6 +58,13 @@ not control application behavior.
 - The grocery, investing, and bike modules are not yet
   implemented
 
+## Later hardening follow-ups
+
+- Investigate/support trusted non-standard or specialized
+  provider source provenance (for example weather, sports,
+  or finance-style web-search sources) separately from
+  ordinary verified URL sources.
+
 ## Required technical checks
 
 The desktop MVP is not considered graduated until all of

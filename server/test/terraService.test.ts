@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type OpenAI from "openai";
 
 import {
+  OpenAITerraAdapter,
   TerraError,
   TerraService,
   type TerraConfig,
   type TerraModelAdapter,
   type TerraModelOutput,
+  type TerraWebDiagnosticLogger,
+  type TerraWebFailureDiagnostic,
 } from "../src/ai/terra/index.js";
 import type {
   AnalysisRequest,
@@ -37,6 +41,14 @@ const config: TerraConfig = {
   webEnabled: false,
   maxWebToolCalls: 4,
 };
+
+function asResponsesClient(
+  create: (body: unknown, options: unknown) => Promise<unknown>,
+) {
+  return {
+    responses: { create },
+  } as unknown as Pick<OpenAI, "responses">;
+}
 
 function createRequest(
   operationId: string,
@@ -152,6 +164,7 @@ function createService(
   adapter: TerraModelAdapter,
   context = createContext(),
   terraConfig = config,
+  diagnosticLogger?: TerraWebDiagnosticLogger,
 ) {
   let assemblyCalls = 0;
   const service = new TerraService({
@@ -165,6 +178,7 @@ function createService(
     adapter,
     config: terraConfig,
     now: () => fixedNow,
+    diagnosticLogger,
   });
 
   return {
@@ -349,6 +363,144 @@ test("Terra service persists adapter-verified web evidence and derives usedWeb",
   }
 });
 
+test("titleless completed web metadata survives the OpenAI adapter and Terra service", async () => {
+  const temporary = createTemporaryAnalysisDatabase();
+  const enabledConfig = {
+    ...config,
+    webEnabled: true,
+  };
+  const adapter = new OpenAITerraAdapter(enabledConfig, {
+    client: asResponsesClient(async () => ({
+      id: "resp_titleless_service_fixture",
+      model: config.model,
+      status: "completed",
+      error: null,
+      incomplete_details: null,
+      output: [{
+        type: "web_search_call",
+        status: "completed",
+        action: {
+          type: "search",
+          sources: [{
+            type: "url",
+            url: "https://titleless.example/current#result",
+          }],
+        },
+      }, {
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        content: [{
+          type: "output_text",
+          text: JSON.stringify(validOutput),
+          annotations: [],
+        }],
+      }],
+    })),
+  });
+  const { service } = createService(
+    temporary.database,
+    adapter,
+    createContext(),
+    enabledConfig,
+  );
+
+  try {
+    const outcome = await service.runTerraAnalysis(
+      createRequest(
+        "fixture-titleless-service-required",
+        "required",
+      ),
+    );
+
+    assert.equal(outcome.state, "succeeded");
+    assert.equal(outcome.analysis.usedWeb, true);
+    assert.deepEqual(outcome.analysis.sources, [{
+      title: "titleless.example",
+      url: "https://titleless.example/current",
+      domain: "titleless.example",
+    }]);
+  } finally {
+    temporary.close();
+  }
+});
+
+test("live 5 observed and 4 completed web shape persists as successful required research", async () => {
+  const temporary = createTemporaryAnalysisDatabase();
+  const enabledConfig = {
+    ...config,
+    webEnabled: true,
+    maxWebToolCalls: 4,
+  };
+  const completedCalls = Array.from({ length: 4 }, (_, index) => ({
+    type: "web_search_call",
+    status: "completed",
+    action: {
+      type: "search",
+      sources: [{
+        type: "url",
+        title: `Persisted fixture source ${index + 1}`,
+        url: `https://persisted-live-shape-${index + 1}.example/report`,
+      }],
+    },
+  }));
+  const adapter = new OpenAITerraAdapter(enabledConfig, {
+    client: asResponsesClient(async () => ({
+      id: "resp_persisted_live_cap_shape",
+      model: config.model,
+      status: "completed",
+      error: null,
+      incomplete_details: null,
+      output: [
+        ...completedCalls,
+        {
+          type: "web_search_call",
+          status: "searching",
+          action: { type: "search", sources: [] },
+        },
+        {
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [{
+            type: "output_text",
+            text: JSON.stringify(validOutput),
+            annotations: [{
+              type: "url_citation",
+              title: "Persisted fixture source 1",
+              url: "https://persisted-live-shape-1.example/report",
+            }],
+          }],
+        },
+      ],
+    })),
+  });
+  const { service } = createService(
+    temporary.database,
+    adapter,
+    createContext(),
+    enabledConfig,
+  );
+
+  try {
+    const outcome = await service.runTerraAnalysis(
+      createRequest(
+        "fixture-persisted-live-cap-shape",
+        "required",
+      ),
+    );
+
+    assert.equal(outcome.state, "succeeded");
+    assert.equal(outcome.duplicate, false);
+    assert.equal(outcome.analysis.usedWeb, true);
+    assert.equal(outcome.analysis.sources.length, 4);
+    assert.equal(outcome.analysis.status, "succeeded");
+    assert.equal(outcome.analysis.errorCode, null);
+  } finally {
+    temporary.close();
+  }
+});
+
 test("Terra service permits auto mode without research and persists no sources", async () => {
   const temporary = createTemporaryAnalysisDatabase();
   const adapter = new FakeAdapter(async () => ({
@@ -445,6 +597,7 @@ test("Terra service rejects missing or inconsistent adapter web evidence", async
       actualWebUsed: false,
       verifiedSources: [],
       code: "TERRA_WEB_REQUIRED_NOT_USED",
+      failureStage: "no_web_call",
     },
     {
       name: "source without completed research",
@@ -455,6 +608,7 @@ test("Terra service rejects missing or inconsistent adapter web evidence", async
         url: "https://untrusted.example/",
       }],
       code: "TERRA_WEB_FAILED",
+      failureStage: "source_extraction",
     },
     {
       name: "research without sources",
@@ -462,6 +616,7 @@ test("Terra service rejects missing or inconsistent adapter web evidence", async
       actualWebUsed: true,
       verifiedSources: [],
       code: "TERRA_WEB_FAILED",
+      failureStage: "no_verified_sources",
     },
   ];
 
@@ -475,11 +630,15 @@ test("Terra service rejects missing or inconsistent adapter web evidence", async
         actualWebUsed: fixture.actualWebUsed,
         verifiedSources: fixture.verifiedSources,
       }));
+      const diagnostics: TerraWebFailureDiagnostic[] = [];
       const { service } = createService(
         temporary.database,
         adapter,
         createContext(),
         { ...config, webEnabled: true },
+        (diagnostic) => {
+          diagnostics.push(diagnostic);
+        },
       );
 
       try {
@@ -493,6 +652,15 @@ test("Terra service rejects missing or inconsistent adapter web evidence", async
         assert.equal(outcome.state, "failed");
         assert.equal(outcome.error.code, fixture.code);
         assert.deepEqual(outcome.analysis.sources, []);
+        assert.equal(diagnostics.length, 1);
+        assert.equal(
+          diagnostics[0]?.failureStage,
+          fixture.failureStage,
+        );
+        assert.doesNotMatch(
+          JSON.stringify(diagnostics[0]),
+          /Analyze the deterministic fixture project|RAW_TRANSCRIPT|Fixture project|https:\/\//,
+        );
       } finally {
         temporary.close();
       }
