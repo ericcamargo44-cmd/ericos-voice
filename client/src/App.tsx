@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   RealtimeAgent,
   RealtimeSession,
@@ -16,9 +22,23 @@ import {
 import {
   createAnalysisRealtimeTools,
 } from "./lib/analysisRealtimeTools";
+import {
+  ANALYSIS_HISTORY_LIMIT,
+  loadBoundedAnalysisHistory,
+  loadPersistedAnalysis,
+} from "./lib/analysisHistory";
+import {
+  getAnalysisPanelState,
+} from "./lib/analysisPresentation";
 import type {
   AnalysisResult,
+  AnalysisSummary,
+  AnalysisWebMode,
 } from "./types/analysis";
+
+const AnalysisPanel = lazy(
+  () => import("./components/AnalysisPanel"),
+);
 const HANDS_FREE_STORAGE_KEY =
   "ericos:hands-free-armed";
   const CLIENT_ID_STORAGE_KEY =
@@ -445,6 +465,16 @@ const [workoutsLoading, setWorkoutsLoading] =
     useState<AnalysisResult | null>(null);
   const [analysisError, setAnalysisError] =
     useState("");
+  const [analysisWebMode, setAnalysisWebMode] =
+    useState<AnalysisWebMode>("off");
+  const [recentAnalyses, setRecentAnalyses] =
+    useState<AnalysisSummary[]>([]);
+  const [analysisHistoryLoading, setAnalysisHistoryLoading] =
+    useState(false);
+  const [analysisHistoryError, setAnalysisHistoryError] =
+    useState("");
+  const [selectedAnalysisId, setSelectedAnalysisId] =
+    useState<string | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [noticeMessage, setNoticeMessage] = useState("");
@@ -653,11 +683,59 @@ void releaseRealtimeLease();
       setWorkoutsLoading(false);
     }
   }
+
+  async function loadAnalysisHistory() {
+    setAnalysisHistoryLoading(true);
+    setAnalysisHistoryError("");
+
+    try {
+      const analyses = await loadBoundedAnalysisHistory(
+        (limit) => callTool("get_recent_analyses", { limit }),
+        ANALYSIS_HISTORY_LIMIT,
+      );
+
+      setRecentAnalyses(analyses);
+    } catch (error) {
+      console.error("Unable to load recent analyses:", error);
+      setAnalysisHistoryError(
+        "Recent analyses are temporarily unavailable.",
+      );
+    } finally {
+      setAnalysisHistoryLoading(false);
+    }
+  }
+
+  async function openSavedAnalysis(analysisId: string) {
+    if (selectedAnalysisId) {
+      return;
+    }
+
+    setSelectedAnalysisId(analysisId);
+    setAnalysisError("");
+
+    try {
+      const analysis = await loadPersistedAnalysis(
+        analysisId,
+        async (id) => (await fetchAnalysisResult(id)).result,
+      );
+
+      setLatestAnalysis(analysis);
+      setActiveSkill("Deep Analysis");
+    } catch (error) {
+      console.error("Unable to open saved analysis:", error);
+      setAnalysisError(
+        "That saved analysis could not be loaded.",
+      );
+    } finally {
+      setSelectedAnalysisId(null);
+    }
+  }
   
   useEffect(() => {
     void loadRecentWorkouts();
     void loadActiveProjects();
     void loadRealtimeGuard();
+    void loadAnalysisHistory();
   }, []);
   useEffect(() => {
     function handleBeforeUnload() {
@@ -1492,9 +1570,10 @@ setActiveSkill("Workout Coach");
             input,
           );
         },
-        beginAnalysis: () => {
+        beginAnalysis: (input) => {
           analysisActivityRef.current.begin(clearIdleTimer);
           setAnalysisInFlight(true);
+          setAnalysisWebMode(input.webMode);
           setAnalysisError("");
           setActiveSkill("Deep Analysis");
           setStatus("Thinking");
@@ -1517,7 +1596,10 @@ setActiveSkill("Workout Coach");
           ),
         loadAnalysis: async (analysisId) =>
           (await fetchAnalysisResult(analysisId)).result,
-        preserveAnalysis: setLatestAnalysis,
+        preserveAnalysis: (analysis) => {
+          setLatestAnalysis(analysis);
+          void loadAnalysisHistory();
+        },
         setAnalysisError,
         normalizeError: getFriendlyErrorMessage,
         recordReadActivity: resetIdleTimer,
@@ -1803,6 +1885,13 @@ External actions are not enabled yet.
     closeConversation();
   }
 
+  const analysisPanelState = getAnalysisPanelState({
+    inFlight: analysisInFlight,
+    webMode: analysisWebMode,
+    hasAnalysis: latestAnalysis !== null,
+    hasError: Boolean(analysisError),
+  });
+
   return (
     <main
       className="app-shell"
@@ -1944,6 +2033,29 @@ External actions are not enabled yet.
     </div>
   )}
 </section>
+        <Suspense
+          fallback={
+            <section className="analysis-panel-fallback" aria-live="polite">
+              Loading analysis view…
+            </section>
+          }
+        >
+          <AnalysisPanel
+            state={analysisPanelState}
+            analysis={latestAnalysis}
+            errorMessage={analysisError}
+            recentAnalyses={recentAnalyses}
+            historyLoading={analysisHistoryLoading}
+            historyError={analysisHistoryError}
+            selectedAnalysisId={selectedAnalysisId}
+            onSelectAnalysis={(analysisId) => {
+              void openSavedAnalysis(analysisId);
+            }}
+            onRefreshHistory={() => {
+              void loadAnalysisHistory();
+            }}
+          />
+        </Suspense>
 <section className="workout-dashboard">
   <div className="section-heading">
     <div>

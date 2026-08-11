@@ -343,3 +343,10 @@ button:disabled {
   font-size: 0.85rem;
   color: var(--muted-text, #667085);
 }
+
+.analysis-panel-fallback {
+  margin-top: 32px;
+  padding: 24px 0 0;
+  border-top: 1px solid #333;
+  opacity: 0.68;
+}

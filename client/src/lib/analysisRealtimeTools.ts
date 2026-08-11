@@ -14,7 +14,7 @@ import {
 export type AnalysisRealtimeToolOptions = {
   canStartAnalysis: () => boolean;
   getOperationId: (input: AnalysisToolInput) => string;
-  beginAnalysis: () => void;
+  beginAnalysis: (input: AnalysisToolInput) => void;
   finishAnalysis: () => void;
   runAnalysis: (
     input: AnalysisToolInput,
@@ -82,7 +82,7 @@ export function createAnalysisRealtimeTools(
       }
 
       const operationId = options.getOperationId(toolInput);
-      options.beginAnalysis();
+      options.beginAnalysis(toolInput);
 
       try {
         const result = await options.runAnalysis(
@@ -92,8 +92,10 @@ export function createAnalysisRealtimeTools(
 
         if (result.ok && result.analysisId) {
           try {
-            options.preserveAnalysis(
-              await options.loadAnalysis(result.analysisId),
+            await loadCompletedAnalysisOnce(
+              result.analysisId,
+              options.loadAnalysis,
+              options.preserveAnalysis,
             );
           } catch (error) {
             console.error(
@@ -168,4 +170,15 @@ export function createAnalysisRealtimeTools(
     getRecentAnalysesTool,
     getAnalysisTool,
   };
+}
+
+export async function loadCompletedAnalysisOnce(
+  analysisId: string,
+  loadAnalysis: (analysisId: string) => Promise<AnalysisResult>,
+  preserveAnalysis: (analysis: AnalysisResult) => void,
+) {
+  const analysis = await loadAnalysis(analysisId);
+  preserveAnalysis(analysis);
+
+  return analysis;
 }
