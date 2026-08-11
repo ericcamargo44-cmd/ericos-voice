@@ -42,11 +42,6 @@ export type AnalysisResult = {
   assumptions: string[];
   confidence: "low" | "medium" | "high";
   usedWeb: boolean;
-  contextManifest: Array<{
-    provider: string;
-    recordId?: string;
-    label: string;
-  }>;
   sources: AnalysisSource[];
   createdAt: string;
 };

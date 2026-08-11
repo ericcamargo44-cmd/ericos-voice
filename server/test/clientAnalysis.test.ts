@@ -145,3 +145,23 @@ test("Luna's global prompt does not inject Calendar status into unrelated analys
     /Clearly mention that Google Calendar is not connected yet/,
   );
 });
+
+test("guard rejection cleanup restores analysis activity and forbids a substitute answer", () => {
+  const realtimeToolsSource = readFileSync(
+    new URL("../../client/src/lib/analysisRealtimeTools.ts", import.meta.url),
+    "utf8",
+  );
+  const appSource = readFileSync(
+    new URL("../../client/src/App.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    realtimeToolsSource,
+    /finally\s*\{\s*options\.finishAnalysis\(\)/,
+  );
+  assert.match(
+    appSource,
+    /usage-limit or token-circuit-breaker code[\s\S]*Do not provide a substitute analysis/,
+  );
+});

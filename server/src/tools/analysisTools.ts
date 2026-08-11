@@ -10,6 +10,7 @@ import {
 } from "../analysis/presentation.js";
 import {
   createDefaultTerraService,
+  isTerraUsageGuardErrorCode,
   normalizeTerraError,
   type TerraAnalysisOutcome,
 } from "../ai/terra/index.js";
@@ -25,9 +26,7 @@ import {
 } from "./analysisPolicy.js";
 
 export const deepAnalysisToolInputSchema =
-  analysisRequestSchema.omit({
-    rawTranscript: true,
-  });
+  analysisRequestSchema;
 
 const recentAnalysesInputSchema = z.object({
   limit: z.number().int().min(1).max(10).default(3),
@@ -106,20 +105,23 @@ function getDefaultDependencies(): AnalysisToolDependencies {
 function compactFailure(
   outcome: Extract<
     TerraAnalysisOutcome,
-    { state: "failed" | "in_progress" }
+    { state: "failed" | "in_progress" | "rejected" }
   >,
   request: AnalysisRequest,
 ) {
   return {
     ok: false as const,
-    analysisId: outcome.analysis.id,
+    analysisId: outcome.analysis?.id ?? null,
     status: outcome.state,
     errorCode: outcome.error.code,
     message: outcome.error.message,
     usedWeb: false,
     sourceCount: 0,
     duplicate: outcome.duplicate,
-    ...requiredResearchFailureDirective(request),
+    ...requiredResearchFailureDirective(
+      request,
+      outcome.error,
+    ),
   };
 }
 
@@ -128,10 +130,14 @@ const requiredResearchFailureMessage =
 
 function requiredResearchFailureDirective(
   request: Pick<AnalysisRequest, "webMode">,
+  failure?: { code: string; message: string },
 ) {
   return request.webMode === "required"
     ? {
-        message: requiredResearchFailureMessage,
+        message:
+          failure && isTerraUsageGuardErrorCode(failure.code)
+            ? failure.message
+            : requiredResearchFailureMessage,
         requiredResearchFailed: true as const,
         doNotAnswerFromGeneralKnowledge: true as const,
         terminalFailure: true as const,

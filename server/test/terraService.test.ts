@@ -4,6 +4,7 @@ import type OpenAI from "openai";
 
 import {
   OpenAITerraAdapter,
+  loadTerraConfig,
   TerraError,
   TerraService,
   type TerraConfig,
@@ -33,14 +34,10 @@ import {
 
 const fixedNow = new Date("2026-08-08T12:00:00.000Z");
 
-const config: TerraConfig = {
-  model: "fixture-terra-model",
-  reasoningEffort: "high",
-  timeoutMs: 1_000,
-  maxOutputTokens: 8_000,
-  webEnabled: false,
-  maxWebToolCalls: 4,
-};
+const config: TerraConfig = loadTerraConfig({
+  TERRA_MODEL: "fixture-terra-model",
+  TERRA_TIMEOUT_MS: "1000",
+});
 
 function asResponsesClient(
   create: (body: unknown, options: unknown) => Promise<unknown>,
@@ -59,8 +56,7 @@ function createRequest(
     analysisType: "analysis",
     domains: ["projects"],
     webMode,
-    rawTranscript: "RAW_TRANSCRIPT_MUST_NOT_LEAVE_SERVICE",
-    operationId,
+    operationId: operationId.replace(/[^A-Za-z0-9._:-]/g, "-"),
   };
 }
 
@@ -762,6 +758,12 @@ test("two concurrent calls with one operation ID invoke the adapter at most once
     const completed = await first;
     assert.equal(completed.state, "succeeded");
     assert.equal(adapter.calls, 1);
+
+    const separate = await service.runTerraAnalysis(
+      createRequest("fixture-concurrent-new-operation"),
+    );
+    assert.equal(separate.state, "succeeded");
+    assert.equal(adapter.calls, 2);
   } finally {
     releaseAdapter?.();
     temporary.close();

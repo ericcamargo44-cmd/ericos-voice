@@ -317,6 +317,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
     let responseStructure: TerraResponseStructureDiagnostics = {
       ...emptyTerraResponseStructureDiagnostics,
     };
+    let responseUsage: AnalysisUsage | undefined;
     let diagnosticLogged = false;
 
     const emitWebDiagnostic = (
@@ -390,6 +391,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         timeout: this.config.timeoutMs,
         maxRetries: 0,
       });
+      responseUsage = extractUsage(response.usage);
       responseStatus = normalizeResponseStatus(response.status);
       responseStructure = inspectResponseStructure(response);
       webEvidence = webPolicy.exposeWebSearch
@@ -475,7 +477,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         reasoningEffort: responseReasoningEffort.success
           ? responseReasoningEffort.data
           : this.config.reasoningEffort,
-        usage: extractUsage(response.usage),
+        usage: responseUsage,
         responseId: response.id,
         actualWebUsed: webEvidence.actualWebUsed,
         verifiedSources: webEvidence.verifiedSources,
@@ -501,7 +503,14 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
           emitWebDiagnostic(failureStage, error.code);
         }
 
-        throw error;
+        throw responseUsage && !error.usage
+          ? new TerraError(error.code, error.message, {
+              cause: error.cause ?? error,
+              publicMessage: error.publicMessage,
+              shouldFailRun: error.shouldFailRun,
+              usage: responseUsage,
+            })
+          : error;
       }
 
       if (input.signal.aborted) {
@@ -509,7 +518,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         throw new TerraError(
           "TERRA_TIMEOUT",
           "The Terra request was aborted by its timeout.",
-          { cause: error },
+          { cause: error, usage: responseUsage },
         );
       }
 
@@ -525,7 +534,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         throw new TerraError(
           "TERRA_INVALID_OUTPUT",
           error.message,
-          { cause: error },
+          { cause: error, usage: responseUsage },
         );
       }
 
@@ -555,7 +564,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         throw new TerraError(
           "TERRA_INVALID_OUTPUT",
           "The SDK failed before returning a parsed Terra response.",
-          { cause: error },
+          { cause: error, usage: responseUsage },
         );
       }
 
@@ -565,7 +574,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         error instanceof Error
           ? `The OpenAI Terra request failed: ${error.message}`
           : "The OpenAI Terra request failed.",
-        { cause: error },
+        { cause: error, usage: responseUsage },
       );
     }
   }

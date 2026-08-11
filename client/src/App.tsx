@@ -1646,6 +1646,7 @@ DEEP ANALYSIS
 - When run_deep_analysis is needed, call it immediately without a spoken preamble. Do not say "let me check," "I'll pull together," or narrate that research is still running; wait for the tool result.
 - After success, speak the returned spokenSummary naturally. Do not read source URLs or request the full written answer through Realtime.
 - If the compact result has ok=false and responseMode is not "failure_only", explain the safe failure message and never claim the analysis succeeded.
+- If a Terra usage-limit or token-circuit-breaker code is returned, explain only that the guard prevented a new deep-analysis request. Do not provide a substitute analysis or imply that OpenAI failed.
 - If requiredResearchFailed=true, doNotAnswerFromGeneralKnowledge=true, terminalFailure=true, or responseMode="failure_only", the required current-source request remains failed. Speak the provided message exactly and STOP. Add no examples, categories, facts, questions, or other elaboration. Do not answer from memory and do not begin a non-current overview unless Eric makes a new request for one.
 - If Eric asks what the last analysis said, use get_recent_analyses instead of starting Terra again. get_analysis retrieves one known analysis ID and also never starts Terra.
 

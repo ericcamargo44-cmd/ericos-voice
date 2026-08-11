@@ -39,13 +39,6 @@ const localAnalysis: AnalysisResult = {
   assumptions: ["Recorded sessions are representative."],
   confidence: "medium",
   usedWeb: false,
-  contextManifest: [
-    {
-      provider: "fixture-provider",
-      recordId: "private-record-id",
-      label: "private-manifest-label",
-    },
-  ],
   sources: [
     {
       title: "Must stay hidden",
@@ -252,5 +245,5 @@ test("Markdown stays React text and presentation excludes private runtime fields
 
   assert.equal(blocks[1].type, "paragraph");
   assert.doesNotMatch(markdownSource, /dangerouslySetInnerHTML/);
-  assert.doesNotMatch(serialized, /private request|private-operation-id|private transcript|private tool|private provider|private-manifest-label|private-record-id/);
+  assert.doesNotMatch(serialized, /private request|private-operation-id|private transcript|private tool|private provider/);
 });

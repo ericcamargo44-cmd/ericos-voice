@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import {
   OpenAITerraAdapter,
+  loadTerraConfig,
   TerraError,
   hasTerraWebToolCallLimitReached,
   type TerraConfig,
@@ -17,14 +18,11 @@ import type {
   ContextAnalysisRequest,
 } from "../src/analysis/context/types.js";
 
-const config: TerraConfig = {
-  model: "fixture-terra-model",
-  reasoningEffort: "high",
-  timeoutMs: 90_000,
-  maxOutputTokens: 6_000,
-  webEnabled: false,
-  maxWebToolCalls: 4,
-};
+const config: TerraConfig = loadTerraConfig({
+  TERRA_MODEL: "fixture-terra-model",
+  TERRA_TIMEOUT_MS: "90000",
+  TERRA_MAX_OUTPUT_TOKENS: "6000",
+});
 
 const request: ContextAnalysisRequest = {
   request: "Compare the fixture projects.",

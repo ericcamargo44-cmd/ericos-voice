@@ -27,7 +27,7 @@ export function toCompletedAnalysisResult(
     return null;
   }
 
-  return completedAnalysisResultSchema.parse({
+  const completed = completedAnalysisResultSchema.parse({
     id: analysis.id,
     title: analysis.title,
     spokenSummary: analysis.spokenSummary,
@@ -41,4 +41,18 @@ export function toCompletedAnalysisResult(
     sources: analysis.sources,
     createdAt: analysis.createdAt.toISOString(),
   });
+
+  return {
+    id: completed.id,
+    title: completed.title,
+    spokenSummary: completed.spokenSummary,
+    answerMarkdown: completed.answerMarkdown,
+    keyFindings: completed.keyFindings,
+    recommendations: completed.recommendations,
+    assumptions: completed.assumptions,
+    confidence: completed.confidence,
+    usedWeb: completed.usedWeb,
+    sources: completed.sources,
+    createdAt: completed.createdAt,
+  };
 }

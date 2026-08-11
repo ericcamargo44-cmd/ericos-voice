@@ -3,6 +3,7 @@ import {
   analysisSourceSchema,
   completedAnalysisResultSchema,
   type AnalysisRequest,
+  type AnalysisSource,
   type PersistedAnalysisRun,
 } from "../../analysis/contracts.js";
 import {
@@ -17,9 +18,12 @@ import type {
   ContextAnalysisRequest,
 } from "../../analysis/context/types.js";
 import {
+  getAnalysisByOperationId,
+  getTerraUsageSummary,
   markAnalysisFailed,
   markAnalysisRunning,
   markAnalysisSucceeded,
+  recoverStaleAnalysisRuns,
   reserveAnalysisRun,
 } from "../../db/analysisRepository.js";
 import {
@@ -36,6 +40,11 @@ import {
   type TerraErrorCode,
 } from "./errors.js";
 import {
+  logTerraHardeningDiagnostic,
+  type TerraHardeningDiagnostic,
+  type TerraHardeningDiagnosticLogger,
+} from "./hardeningDiagnostics.js";
+import {
   OpenAITerraAdapter,
 } from "./openaiAdapter.js";
 import {
@@ -47,6 +56,9 @@ import type {
 import {
   resolveTerraWebPolicy,
 } from "./webPolicy.js";
+import {
+  evaluateTerraUsageGuard,
+} from "./usageGuards.js";
 import {
   createTerraWebFailureDiagnostic,
   emptyTerraWebEvidenceDiagnostics,
@@ -79,6 +91,12 @@ export type TerraAnalysisOutcome =
       duplicate: boolean;
       analysis: PersistedAnalysisRun;
       error: TerraFailure;
+    }
+  | {
+      state: "rejected";
+      duplicate: false;
+      analysis: null;
+      error: TerraFailure;
     };
 
 export type TerraServiceOptions = {
@@ -88,6 +106,7 @@ export type TerraServiceOptions = {
   config: TerraConfig;
   now?: () => Date;
   diagnosticLogger?: TerraWebDiagnosticLogger;
+  hardeningDiagnosticLogger?: TerraHardeningDiagnosticLogger;
 };
 
 export type DefaultTerraServiceOptions = {
@@ -167,6 +186,21 @@ function duplicateOutcome(
   };
 }
 
+function boundVerifiedSources(
+  sources: AnalysisSource[],
+  limit: number,
+) {
+  const uniqueSources = Array.from(
+    new Map(sources.map((source) => [source.url, source])).values(),
+  );
+
+  return {
+    sources: uniqueSources.slice(0, limit),
+    rawTrustedCount: uniqueSources.length,
+    truncatedCount: Math.max(0, uniqueSources.length - limit),
+  };
+}
+
 export class TerraService {
   private readonly database: EricOSDatabase;
   private readonly contextAssembler: Pick<
@@ -177,6 +211,8 @@ export class TerraService {
   private readonly config: TerraConfig;
   private readonly now: () => Date;
   private readonly diagnosticLogger: TerraWebDiagnosticLogger;
+  private readonly hardeningDiagnosticLogger:
+    TerraHardeningDiagnosticLogger;
 
   constructor(options: TerraServiceOptions) {
     this.database = options.database;
@@ -185,6 +221,18 @@ export class TerraService {
     this.config = options.config;
     this.now = options.now ?? (() => new Date());
     this.diagnosticLogger = options.diagnosticLogger ?? (() => {});
+    this.hardeningDiagnosticLogger =
+      options.hardeningDiagnosticLogger ?? (() => {});
+  }
+
+  private emitHardeningDiagnostic(
+    diagnostic: TerraHardeningDiagnostic,
+  ) {
+    try {
+      this.hardeningDiagnosticLogger(diagnostic);
+    } catch {
+      // Diagnostics must never change the analysis outcome.
+    }
   }
 
   private emitWebDiagnostic(
@@ -220,7 +268,7 @@ export class TerraService {
       request = analysisRequestSchema.parse(input);
     } catch (error) {
       throw new TerraError(
-        "TERRA_CONTEXT_ERROR",
+        "TERRA_REQUEST_INVALID",
         error instanceof Error
           ? `Invalid Terra analysis request: ${error.message}`
           : "Invalid Terra analysis request.",
@@ -231,9 +279,85 @@ export class TerraService {
       );
     }
 
+    const requestNow = this.now();
+    const staleRunsRecovered = recoverStaleAnalysisRuns({
+      now: requestNow,
+      staleRunMs: this.config.staleRunMs,
+      database: this.database,
+    });
+
+    if (staleRunsRecovered > 0) {
+      this.emitHardeningDiagnostic({
+        event: "terra_stale_recovery",
+        stage: "before_reservation",
+        staleRunsRecovered,
+      });
+    }
+
+    const existingAnalysis = getAnalysisByOperationId(
+      request.operationId,
+      this.database,
+    );
+
+    if (existingAnalysis) {
+      return duplicateOutcome(
+        existingAnalysis.status === "succeeded"
+          ? "succeeded"
+          : existingAnalysis.status === "failed"
+            ? "failed"
+            : "in_progress",
+        existingAnalysis,
+      );
+    }
+
+    const usageSummary = getTerraUsageSummary({
+      now: requestNow,
+      timeZone: this.config.usageTimeZone,
+      database: this.database,
+    });
+    const usageViolation = evaluateTerraUsageGuard(
+      usageSummary,
+      this.config,
+      request.webMode,
+    );
+
+    if (usageViolation) {
+      const guardError = new TerraError(
+        usageViolation.code,
+        `Terra usage guard blocked ${usageViolation.category} at ${usageViolation.used}/${usageViolation.limit}.`,
+        { shouldFailRun: false },
+      );
+
+      this.emitHardeningDiagnostic({
+        event: "terra_usage_guard",
+        stage: "before_reservation",
+        errorCode: guardError.code,
+        webMode: request.webMode,
+        dailyRunsUsed: usageSummary.daily.runCount,
+        dailyRunLimit: this.config.dailyRunLimit,
+        monthlyRunsUsed: usageSummary.monthly.runCount,
+        monthlyRunLimit: this.config.monthlyRunLimit,
+        dailyTokensUsed: usageSummary.daily.totalTokens,
+        dailyTokenLimit: this.config.dailyTokenLimit,
+        monthlyTokensUsed: usageSummary.monthly.totalTokens,
+        monthlyTokenLimit: this.config.monthlyTokenLimit,
+      });
+
+      return {
+        state: "rejected",
+        duplicate: false,
+        analysis: null,
+        error: {
+          code: guardError.code,
+          message: guardError.publicMessage,
+        },
+      };
+    }
+
     const reservation = reserveAnalysisRun(
       request,
       this.database,
+      requestNow,
     );
 
     if (reservation.state !== "reserved") {
@@ -280,6 +404,7 @@ export class TerraService {
       {
         model: this.config.model,
         reasoningEffort: this.config.reasoningEffort,
+        updatedAt: this.now(),
       },
       this.database,
     );
@@ -360,7 +485,21 @@ export class TerraService {
         );
       }
 
-      const verifiedSources = parsedSources.data;
+      const boundedSources = boundVerifiedSources(
+        parsedSources.data,
+        this.config.maxPersistedSources,
+      );
+      const verifiedSources = boundedSources.sources;
+
+      if (boundedSources.truncatedCount > 0) {
+        this.emitHardeningDiagnostic({
+          event: "terra_source_truncation",
+          stage: "before_persistence",
+          rawTrustedCount: boundedSources.rawTrustedCount,
+          persistedTrustedCount: verifiedSources.length,
+          truncatedCount: boundedSources.truncatedCount,
+        });
+      }
 
       if (request.webMode === "off" &&
           (modelResult.actualWebUsed ||
@@ -480,6 +619,7 @@ export class TerraService {
         errorMessage: error.publicMessage,
         model: this.config.model,
         reasoningEffort: this.config.reasoningEffort,
+        usage: error.usage,
         completedAt: this.now(),
       },
       this.database,
@@ -519,5 +659,6 @@ export function createDefaultTerraService(
     config,
     now: options.now,
     diagnosticLogger: logTerraWebFailureDiagnostic,
+    hardeningDiagnosticLogger: logTerraHardeningDiagnostic,
   });
 }

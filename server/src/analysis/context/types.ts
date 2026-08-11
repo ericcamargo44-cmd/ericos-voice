@@ -20,10 +20,7 @@ export type ContextProviderItem = {
   manifest?: ContextManifestEntry;
 };
 
-export type ContextAnalysisRequest = Omit<
-  AnalysisRequest,
-  "rawTranscript"
->;
+export type ContextAnalysisRequest = AnalysisRequest;
 
 export type ContextProviderRequest = {
   analysisRequest: ContextAnalysisRequest;

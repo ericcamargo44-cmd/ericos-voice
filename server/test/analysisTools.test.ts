@@ -577,6 +577,48 @@ test("analysis web policy keeps local workout analysis off and allows explicit c
   }
 });
 
+test("usage guard failures keep required research fail-closed without claiming a model failure", async () => {
+  const guardMessage =
+    "Web research is at its daily usage limit, so I didn't start a new Terra request.";
+  let terraCalls = 0;
+  const definition = createAnalysisToolDefinitions(
+    createDependencies({
+      runTerraAnalysis: async () => {
+        terraCalls += 1;
+        return {
+          state: "rejected",
+          duplicate: false,
+          analysis: null,
+          error: {
+            code: "TERRA_WEB_DAILY_LIMIT_REACHED",
+            message: guardMessage,
+          },
+        };
+      },
+    }),
+  ).run_deep_analysis!;
+
+  const result = await definition.execute(createRequest(
+    "fixture-required-usage-guard",
+    {
+      request: "Search the web for current fixture information.",
+      analysisType: "research",
+      domains: ["general"],
+      webMode: "required",
+    },
+  )) as Record<string, unknown>;
+
+  assert.equal(terraCalls, 1);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "rejected");
+  assert.equal(result.analysisId, null);
+  assert.equal(result.errorCode, "TERRA_WEB_DAILY_LIMIT_REACHED");
+  assert.equal(result.message, guardMessage);
+  assert.equal(result.responseMode, "failure_only");
+  assert.equal(result.doNotAnswerFromGeneralKnowledge, true);
+  assert.doesNotMatch(String(result.message), /OpenAI|timed out|research failed/i);
+});
+
 test("analysis read tools are bounded, compact, and never invoke Terra", async () => {
   const temporary = createTemporaryAnalysisDatabase();
   const analyses = Array.from({ length: 4 }, (_, index) =>
@@ -645,6 +687,7 @@ test("client retrieval projection preserves the full completed result without op
     );
     assert.equal("operationId" in result, false);
     assert.equal("request" in result, false);
+    assert.equal("contextManifest" in result, false);
   } finally {
     temporary.close();
   }

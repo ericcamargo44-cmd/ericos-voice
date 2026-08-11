@@ -5,7 +5,7 @@ import type {
 } from "../types/analysis";
 
 export const analysisToolParametersSchema = z.object({
-  request: z.string().trim().min(1).max(20_000),
+  request: z.string().trim().min(1).max(8_000),
   analysisType: z.enum([
     "analysis",
     "plan",

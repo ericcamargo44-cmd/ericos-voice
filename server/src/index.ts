@@ -5,6 +5,10 @@ import {
     releaseRealtimeLease,
     RealtimeGuardError,
   } from "./runtime/realtimeGuard.js";
+import {
+  createLocalOriginGuard,
+  validateLocalClientOrigin,
+} from "./runtime/localRequestSecurity.js";
 import cors from "cors";
 import express, {
     type Request,
@@ -119,7 +123,9 @@ wakeWordService.on(
 const port = Number(process.env.SERVER_PORT ?? 3001);
 const serverHost = "127.0.0.1";
 const clientOrigin =
-  process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
+  validateLocalClientOrigin(
+    process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
+  );
 
 const workoutSchema = z.object({
   summary: z.string().trim().min(1).max(3000),
@@ -135,12 +141,42 @@ const projectSchema = z.object({
 const analysisIdSchema = z.string().trim().min(1).max(200);
 
 app.use(
+  createLocalOriginGuard(clientOrigin),
+);
+
+app.use(
   cors({
     origin: clientOrigin,
   }),
 );
 
-app.use(express.json());
+app.use(express.json({
+  limit: "64kb",
+  strict: true,
+}));
+
+app.use((
+  error: unknown,
+  _request: Request,
+  response: Response,
+  next: (error?: unknown) => void,
+) => {
+  if (error instanceof SyntaxError ||
+      (typeof error === "object" && error !== null &&
+       "type" in error && error.type === "entity.too.large")) {
+    response.status(
+      "type" in Object(error) &&
+      (error as { type?: string }).type === "entity.too.large"
+        ? 413
+        : 400,
+    ).json({
+      error: "Invalid or oversized JSON request body.",
+    });
+    return;
+  }
+
+  next(error);
+});
 
 function getIdleTimeoutSeconds(): number {
   const configuredValue = Number(

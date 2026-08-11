@@ -61,13 +61,19 @@ export const analysisSourceSchema = z.object({
 });
 
 export const analysisRequestSchema = z.object({
-  request: z.string().trim().min(1).max(20_000),
+  request: z.string().trim().min(1).max(8_000),
   analysisType: analysisTypeSchema,
   domains: requestedDomainsSchema,
   webMode: webModeSchema,
-  rawTranscript: z.string().trim().max(20_000).optional(),
-  operationId: z.string().trim().min(1).max(200),
-});
+  operationId: z.string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(
+      /^[A-Za-z0-9][A-Za-z0-9._:-]*$/,
+      "Operation IDs may contain only letters, numbers, periods, underscores, colons, and hyphens.",
+    ),
+}).strict();
 
 export const completedAnalysisResultSchema = z.object({
   id: z.string().trim().min(1).max(200),

@@ -40,6 +40,64 @@ not control application behavior.
 - The permanent OpenAI API key remains server-side
 - Runtime state remains outside Git
 - Local private database files remain outside Git
+- Terra usage is accounted from persisted analysis-run metadata
+- Terra total runs default to 20 per day and 200 per month
+- Terra web runs default to 5 per day and 40 per month
+- Terra token circuit breakers default to 250,000 per day and
+  2,000,000 per month, with separate web defaults of 150,000
+  per day and 1,000,000 per month
+- Terra limits use the `America/New_York` calendar by default
+- Terra keeps at most 20 verified, deduplicated sources per run
+- Terra has no automatic retry or fallback-model path
+- Stale Terra runs are recovered during a later request rather
+  than by a background daemon
+- The HTTP server binds to `127.0.0.1` and browser requests must
+  use the configured loopback origin
+
+## Terra hardening behavior
+
+Terra run limits count every operation that is successfully
+reserved in the local database, including failed attempts. Token
+limits count persisted provider usage. The token controls are
+circuit breakers rather than preflight cost estimators: one
+completed request may cross a threshold, and subsequent requests
+then fail closed before context assembly or an OpenAI request.
+
+The default guard order is daily total runs, monthly total runs,
+daily web runs, monthly web runs, daily total tokens, monthly total
+tokens, daily web tokens, and monthly web tokens. Operation-ID
+lookup happens first so an existing operation remains idempotently
+readable even after a limit is reached.
+
+The existing Terra request ceilings remain 120 seconds, 8,000
+output tokens, and four web tool calls. Automatic retries and
+fallback models remain disabled. Running analyses older than
+240 seconds are marked failed when a later Terra request starts;
+recent running analyses are left untouched. No recovery daemon is
+introduced.
+
+Verified `https` sources are deduplicated by URL while preserving
+the adapter's deterministic provider order, then truncated to 20
+by default. The observed high-source-volume cases are therefore
+bounded before persistence and display. Non-URL or specialized
+provider provenance is not promoted into the trusted-source model;
+weather, sports, finance, and similar shapes remain a later task
+and safely fail required-research validation when no verified URL
+source is available.
+
+EricOS remains a single-user desktop application. Loopback binding
+prevents LAN exposure and the origin check rejects browser requests
+from origins other than the configured loopback client. Requests
+without an `Origin` header remain available to trusted native local
+scripts such as the smoke test. These controls are not user
+authentication and do not defend against another process already
+running as the same local user.
+
+Analysis API projections omit assembled private context and raw
+model request material. Hardening diagnostics contain only bounded
+counts, stages, configured limits, web mode, and stable error codes;
+they do not include prompts, transcripts, source URLs, or analysis
+content.
 
 ## Known limitations
 
@@ -51,6 +109,8 @@ not control application behavior.
   speaking because the microphone is temporarily muted
 - Realtime usage limits are based on connected time rather
   than exact API cost
+- Terra token limits are usage circuit breakers, not exact pricing
+  or pre-request token estimates
 - External actions are not enabled
 - There is no phone client
 - There is no Apple Watch client
@@ -64,6 +124,8 @@ not control application behavior.
   provider source provenance (for example weather, sports,
   or finance-style web-search sources) separately from
   ordinary verified URL sources.
+- Consider authenticated local IPC or an equivalent stronger
+  boundary if the single-user loopback trust model changes.
 
 ## Required technical checks
 

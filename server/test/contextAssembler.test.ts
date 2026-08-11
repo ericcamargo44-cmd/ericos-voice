@@ -497,7 +497,7 @@ test("context output excludes transcripts, secrets, and tool-run payloads", asyn
   }
 });
 
-test("providers cannot access the analysis raw transcript", async () => {
+test("analysis requests reject raw transcript fields before providers", async () => {
   let receivedRequest: Record<string, unknown> | undefined;
   const assembler = new ContextAssembler([
     {
@@ -514,19 +514,13 @@ test("providers cannot access the analysis raw transcript", async () => {
     },
   ]);
 
-  await assembler.assemble({
-    ...createRequest(["general"], "fixture-provider-privacy"),
-    rawTranscript: "ANALYSIS_RAW_TRANSCRIPT_SECRET",
-  });
-
-  assert.ok(receivedRequest);
-  assert.equal("rawTranscript" in receivedRequest, false);
-  assert.equal(
-    JSON.stringify(receivedRequest).includes(
-      "ANALYSIS_RAW_TRANSCRIPT_SECRET",
-    ),
-    false,
+  await assert.rejects(
+    assembler.assemble({
+      ...createRequest(["general"], "fixture-provider-privacy"),
+      rawTranscript: "ANALYSIS_RAW_TRANSCRIPT_SECRET",
+    }),
   );
+  assert.equal(receivedRequest, undefined);
 });
 
 test("injected clock and timezone produce deterministic temporal context", async () => {

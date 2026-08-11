@@ -13,9 +13,13 @@ export type {
 } from "./config.js";
 export {
   normalizeTerraError,
+  isTerraUsageGuardErrorCode,
   TerraError,
   terraErrorCodes,
 } from "./errors.js";
+export {
+  evaluateTerraUsageGuard,
+} from "./usageGuards.js";
 export type {
   TerraErrorCode,
 } from "./errors.js";
