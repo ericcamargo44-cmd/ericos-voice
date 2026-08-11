@@ -9,6 +9,9 @@ tests.
 It is a checklist and project-status document. It does
 not control application behavior.
 
+The intelligence architecture and Phase 2 starting point are recorded
+in [`PHASE_1_HANDOFF.md`](./PHASE_1_HANDOFF.md).
+
 ## Current capabilities
 
 - Local Hey Jarvis wake phrase
@@ -28,6 +31,12 @@ not control application behavior.
 - Wake-process recovery
 - Friendly server connection errors
 - Speaker-echo protection
+- Luna routing for direct conversation, local reads, and local writes
+- Bounded Terra analysis over selected EricOS context
+- Optional current web research with verified URL sources
+- Structured persisted analysis results and five-item history
+- Lazy-loaded AnalysisPanel with safe Markdown and source links
+- Deterministic Terra failure, idempotency, quota, and recovery behavior
 
 ## Current safety controls
 
@@ -126,11 +135,18 @@ content.
   ordinary verified URL sources.
 - Consider authenticated local IPC or an equivalent stronger
   boundary if the single-user loopback trust model changes.
+- Investigate the one observed `tsx watch` Node `ENOMEM` only if it
+  recurs during normal development; the built server remains the
+  accepted smoke-test path.
+- Add exact dollar accounting only if token/run circuit breakers are
+  no longer sufficient.
+- Optimize the general Vite main bundle separately from Phase 1.
+- Continue reducing occasional Realtime pre-tool/progress narration.
+- Treat mobile and watch clients as later product phases.
 
 ## Required technical checks
 
-The desktop MVP is not considered graduated until all of
-these succeed:
+The Phase 1 technical baseline is maintained by these checks:
 
 - `npm run typecheck`
 - `npm run build`
@@ -180,11 +196,19 @@ After each conversation, confirm:
 
 ## Graduation decision
 
-The desktop MVP is considered graduated when:
+The Phase 1 intelligence foundation is complete and graduated. Its
+graduation acceptance established that:
 
-- All required technical checks pass
+- The automated suite, typecheck, build, diff check, and local smoke pass
+- Critical Terra failure modes have deterministic regression coverage
+- Privacy projections, loopback security, and usage guards remain intact
+- The Phase 1 handoff matches the implementation
+- No unresolved Phase 1 blocker remains
+
+The following remain non-blocking manual operational checks for the
+physical desktop wake/Realtime experience:
+
 - Five consecutive real-world sessions pass
 - Windows startup works
 - No critical session, wake, echo, or billing-safeguard
   issues remain
-- All changes are committed and pushed
