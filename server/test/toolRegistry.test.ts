@@ -13,6 +13,15 @@ const expectedMetadata = {
   get_recent_workouts: "read",
   create_project: "write",
   get_recent_projects: "read",
+  start_workout_session: "write",
+  add_workout_exercise: "write",
+  log_workout_set: "write",
+  correct_workout_set: "write",
+  skip_workout_set: "write",
+  get_current_workout: "read",
+  get_previous_exercise_performance: "read",
+  complete_workout_session: "write",
+  cancel_workout_session: "write",
   run_deep_analysis: "read",
   get_recent_analyses: "read",
   get_analysis: "read",
@@ -149,5 +158,31 @@ test("deep analysis schema uses approved Child 2 routing values", () => {
     domains: ["workouts"],
     webMode: "sometimes",
     operationId: "fixture-analysis-operation",
+  }).success, false);
+});
+
+test("normalized fitness schemas stay strict and operation based", () => {
+  const start = getRegisteredTool("start_workout_session");
+  const logSet = getRegisteredTool("log_workout_set");
+  const correctSet = getRegisteredTool("correct_workout_set");
+
+  assert.ok(start);
+  assert.ok(logSet);
+  assert.ok(correctSet);
+  assert.equal(start.inputSchema.safeParse({
+    operationId: "registry-fitness-start",
+    workoutType: "push",
+  }).success, true);
+  assert.equal(logSet.inputSchema.safeParse({
+    operationId: "registry-fitness-set",
+    exerciseName: "Fixture press",
+    reps: 9,
+    weight: 70,
+  }).success, true);
+  assert.equal(logSet.inputSchema.safeParse({
+    operationId: "registry-fitness-set-empty",
+  }).success, false);
+  assert.equal(correctSet.inputSchema.safeParse({
+    operationId: "registry-fitness-correction-empty",
   }).success, false);
 });

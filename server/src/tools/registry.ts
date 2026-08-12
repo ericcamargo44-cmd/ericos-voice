@@ -10,6 +10,9 @@ import {
 import {
   createAnalysisToolDefinitions,
 } from "./analysisTools.js";
+import {
+  createFitnessToolDefinitions,
+} from "./fitnessTools.js";
 
 export type ToolAccess = "read" | "write";
 
@@ -327,6 +330,7 @@ const toolRegistry: Record<string, ToolDefinition> = {
       return getRecentProjects(parsedInput.limit);
     },
   },
+  ...createFitnessToolDefinitions(),
   ...createAnalysisToolDefinitions(),
 };
 

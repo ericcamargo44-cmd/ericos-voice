@@ -248,6 +248,116 @@ export const recentWorkoutSessionLimitSchema = z.number()
   .min(1)
   .max(100);
 
+export const activeWorkoutExerciseInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+  exerciseName: boundedNameSchema,
+  plannedTarget: plannedExerciseTargetSchema.optional(),
+}).strict();
+
+export const activeWorkoutSetInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+  exerciseName: boundedNameSchema.optional(),
+  setType: workoutSetTypeSchema.default("working"),
+  reps: z.number().int().min(1).max(1_000).optional(),
+  weight: z.number().finite().min(0).max(5_000).optional(),
+  weightUnit: weightUnitSchema.optional(),
+  rpe: z.number().finite().min(1).max(10).optional(),
+  rir: z.number().finite().min(0).max(10).optional(),
+  durationSeconds: z.number().int().min(1).max(86_400).optional(),
+  distance: z.number().finite().positive().max(1_000_000).optional(),
+  distanceUnit: distanceUnitSchema.optional(),
+}).strict().superRefine((value, context) => {
+  if (value.weight === undefined && value.weightUnit !== undefined) {
+    context.addIssue({
+      code: "custom",
+      path: ["weightUnit"],
+      message: "A weight unit requires a weight.",
+    });
+  }
+
+  if ((value.distance === undefined) !==
+      (value.distanceUnit === undefined)) {
+    context.addIssue({
+      code: "custom",
+      path: ["distanceUnit"],
+      message: "Distance and distance unit must be provided together.",
+    });
+  }
+
+  if (value.reps === undefined &&
+      value.durationSeconds === undefined &&
+      value.distance === undefined) {
+    context.addIssue({
+      code: "custom",
+      path: ["reps"],
+      message: "A logged set requires reps, duration, or distance.",
+    });
+  }
+});
+
+export const correctActiveWorkoutSetInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+  exerciseName: boundedNameSchema.optional(),
+  setOrder: z.number().int().min(1).max(1_000).optional(),
+  setType: workoutSetTypeSchema.optional(),
+  reps: z.number().int().min(1).max(1_000).nullable().optional(),
+  weight: z.number().finite().min(0).max(5_000).nullable().optional(),
+  weightUnit: weightUnitSchema.nullable().optional(),
+  rpe: z.number().finite().min(1).max(10).nullable().optional(),
+  rir: z.number().finite().min(0).max(10).nullable().optional(),
+  durationSeconds: z.number().int().min(1).max(86_400)
+    .nullable().optional(),
+  distance: z.number().finite().positive().max(1_000_000)
+    .nullable().optional(),
+  distanceUnit: distanceUnitSchema.nullable().optional(),
+}).strict().superRefine((value, context) => {
+  const correctionFields = [
+    "setType",
+    "reps",
+    "weight",
+    "weightUnit",
+    "rpe",
+    "rir",
+    "durationSeconds",
+    "distance",
+    "distanceUnit",
+  ] as const;
+
+  if (!correctionFields.some((field) => value[field] !== undefined)) {
+    context.addIssue({
+      code: "custom",
+      path: [],
+      message: "At least one set correction is required.",
+    });
+  }
+
+});
+
+export const skipActiveWorkoutSetInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+  exerciseName: boundedNameSchema.optional(),
+  setType: workoutSetTypeSchema.default("working"),
+}).strict();
+
+const workoutCompletionFields = {
+  durationMinutes: z.number().int().min(1).max(600).optional(),
+  energyAfter: z.number().int().min(1).max(10).optional(),
+  sorenessLevel: z.number().int().min(0).max(10).optional(),
+  painLevel: z.number().int().min(0).max(10).optional(),
+  sorenessNotes: boundedNoteSchema.optional(),
+  painNotes: boundedNoteSchema.optional(),
+  recoveryNotes: boundedNoteSchema.optional(),
+};
+
+export const completeActiveWorkoutInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+  ...workoutCompletionFields,
+}).strict();
+
+export const cancelActiveWorkoutInputSchema = z.object({
+  operationId: fitnessOperationIdSchema,
+}).strict();
+
 export type ExerciseCatalogInput = z.input<
   typeof exerciseCatalogInputSchema
 >;
@@ -268,6 +378,24 @@ export type CorrectWorkoutSetInput = z.input<
 >;
 export type CompleteWorkoutSessionInput = z.input<
   typeof completeWorkoutSessionInputSchema
+>;
+export type ActiveWorkoutExerciseInput = z.input<
+  typeof activeWorkoutExerciseInputSchema
+>;
+export type ActiveWorkoutSetInput = z.input<
+  typeof activeWorkoutSetInputSchema
+>;
+export type CorrectActiveWorkoutSetInput = z.input<
+  typeof correctActiveWorkoutSetInputSchema
+>;
+export type SkipActiveWorkoutSetInput = z.input<
+  typeof skipActiveWorkoutSetInputSchema
+>;
+export type CompleteActiveWorkoutInput = z.input<
+  typeof completeActiveWorkoutInputSchema
+>;
+export type CancelActiveWorkoutInput = z.input<
+  typeof cancelActiveWorkoutInputSchema
 >;
 export type WorkoutSessionStatus = z.infer<
   typeof workoutSessionStatusSchema

@@ -30,6 +30,12 @@ import {
 import {
   getAnalysisPanelState,
 } from "./lib/analysisPresentation";
+import {
+  FitnessOperationIdStore,
+} from "./lib/fitness";
+import {
+  createFitnessRealtimeTools,
+} from "./lib/fitnessRealtimeTools";
 import type {
   AnalysisResult,
   AnalysisSummary,
@@ -411,6 +417,11 @@ const analysisActivityRef = useRef(
 );
 const analysisOperationIdsRef = useRef(
   new AnalysisOperationIdStore(
+    () => crypto.randomUUID(),
+  ),
+);
+const fitnessOperationIdsRef = useRef(
+  new FitnessOperationIdStore(
     () => crypto.randomUUID(),
   ),
 );
@@ -1208,7 +1219,7 @@ void releaseRealtimeLease();
       const saveWorkoutTool = tool({
         name: "save_workout_checkin",
         description:
-          'Use this tool exactly once when Eric explicitly says "workout check-in," asks to log a workout, or reports a workout and asks for it to be recorded.',
+          "Legacy compatibility only. Save a completed retrospective workout report as one legacy check-in; never use this to start or update a live normalized workout.",
           parameters: z.object({
             workoutType: z
               .enum([
@@ -1550,6 +1561,36 @@ setActiveSkill("Workout Coach");
       });
 
       const {
+        startWorkoutSessionTool,
+        addWorkoutExerciseTool,
+        logWorkoutSetTool,
+        correctWorkoutSetTool,
+        skipWorkoutSetTool,
+        getCurrentWorkoutTool,
+        getPreviousExercisePerformanceTool,
+        completeWorkoutSessionTool,
+        cancelWorkoutSessionTool,
+      } = createFitnessRealtimeTools({
+        callTool: (toolName, input) =>
+          callTool(toolName, input),
+        getOperationId: (action, input) => {
+          const logicalRequestId =
+            lastRoutedUserMessageRef.current ??
+            `fallback:${action}:${JSON.stringify(input)}`;
+
+          return fitnessOperationIdsRef.current.getOrCreate(
+            logicalRequestId,
+            action,
+            input,
+          );
+        },
+        recordActivity: resetIdleTimer,
+        activateWorkout: () => {
+          setActiveSkill("Workout Coach");
+        },
+      });
+
+      const {
         runDeepAnalysisTool,
         getRecentAnalysesTool,
         getAnalysisTool,
@@ -1625,10 +1666,11 @@ GENERAL STYLE
 ROUTING RULES
 - Answer greetings, casual conversation, simple explanations, straightforward stable general knowledge, and very simple reasoning directly without tools. For example, answer "What's a REST API?" directly and do not call Terra.
 - If Eric explicitly says "morning briefing" or asks to be briefed on his day, call get_morning_briefing before answering.
-- If Eric explicitly says "workout check-in," asks to log his workout, or asks to record a workout report, call save_workout_checkin exactly once before confirming that it was saved.
+- For a NEW workout, active workout, exercise addition, individual set, set correction, skipped set, completion, or cancellation, use the normalized local fitness tools. Never use Terra for these actions.
+- Use save_workout_checkin only for explicit one-shot retrospective legacy check-ins, not for a new or active normalized workout.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
-- If Eric asks about his last workout, recent workouts, or what he has done lately, call get_recent_workouts before answering.
+- If Eric asks about the active workout, call get_current_workout. If he asks what he previously did for one exercise, call get_previous_exercise_performance. Use get_recent_workouts only for broader legacy recent-history retrieval.
 - If Eric asks what projects he is working on, what ideas he has captured, or what he should work on next, call get_active_projects before answering.
 - When a retrieval tool is required, call it immediately without speaking first.
 - Do not say phrases such as "let me check," "let me pull that up," or "one moment" before a tool call.
@@ -1638,6 +1680,7 @@ DEEP ANALYSIS
 - Call run_deep_analysis only for substantial reasoning: analysis across multiple saved records, personalized recommendations or plans based on EricOS history, comparisons of saved projects, pattern detection, "based on my recent...", "analyze...", or "what should I change and why?"
 - For analysis of workouts, projects, daily context, or other saved personal history, use webMode=off. This is the default Terra mode.
 - Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
+- Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" may use Terra; "What did I hit last time?" uses get_previous_exercise_performance.
 - Do not call Terra for timeless explanations or casual conversation.
 - Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
 - Use webMode=auto only when current external information may materially help and there is a concrete reason not to use required. Never make auto the default.
@@ -1655,6 +1698,15 @@ MORNING BRIEFING
 - Finish with one suggested first action.
 
 WORKOUT CHECK-INS
+- "Start my push workout" calls start_workout_session. Do not silently replace an active workout.
+- "Add incline dumbbell press" calls add_workout_exercise. The server appends exercise order and resolves canonical names or aliases.
+- "70 for 9" calls log_workout_set. Include a unit only when Eric states one; when omitted, the server applies its configured default and still persists an explicit unit.
+- Omit exerciseName only when the user clearly refers to the most recently added exercise.
+- "That was RPE 8," "make that 7 reps," and similar follow-ups call correct_workout_set for the latest applicable set. Use setOrder only when Eric identifies a specific set.
+- "Skip that set" calls skip_workout_set and must not invent zero reps or other metrics.
+- "Finish the workout" calls complete_workout_session. "Cancel the workout" calls cancel_workout_session. Never cancel merely because Realtime disconnects.
+- Keep confirmations short: "70 for 9 logged," "RPE 8," or "Workout finished."
+- If a normalized fitness result has ok=false, explain its provided state/code concisely and do not improvise a successful write.
 - Preserve every exercise, duration, basketball duration, energy rating, soreness note, and pain detail Eric actually states.
 - Do not invent missing numbers.
 - Use "mixed" when Eric combines basketball, cardio, mobility, or recovery work with strength training.
@@ -1682,6 +1734,15 @@ External actions are not enabled yet.
         `.trim(),
         tools: [
           morningBriefingTool,
+          startWorkoutSessionTool,
+          addWorkoutExerciseTool,
+          logWorkoutSetTool,
+          correctWorkoutSetTool,
+          skipWorkoutSetTool,
+          getCurrentWorkoutTool,
+          getPreviousExercisePerformanceTool,
+          completeWorkoutSessionTool,
+          cancelWorkoutSessionTool,
           saveWorkoutTool,
           getRecentWorkoutsTool,
           createProjectTool,
