@@ -16,6 +16,14 @@ import {
   getRecentWorkoutsForContext,
 } from "../src/db/repository.js";
 import {
+  addWorkoutExercise,
+  addWorkoutSet,
+  completeWorkoutSession,
+  createExerciseIdentity,
+  createWorkoutSession,
+  getRecentNormalizedWorkoutsForContext,
+} from "../src/fitness/index.js";
+import {
   projects,
   toolRuns,
   workouts,
@@ -237,6 +245,167 @@ test("workout provider returns newest bounded structured records", () => {
     assert.equal(newest.painNotes, "Fixture pain 7");
     assert.doesNotMatch(JSON.stringify(result), /rawTranscript/i);
     assert.doesNotMatch(JSON.stringify(result), /RAW_WORKOUT_SECRET/);
+  } finally {
+    temporary.close();
+  }
+});
+
+test("workout provider merges normalized sets with legacy history safely", () => {
+  const temporary = createTemporaryContextDatabase();
+  const performedAt = new Date("2026-08-09T12:00:00.000Z");
+
+  try {
+    createExerciseIdentity({
+      canonicalName: "Incline Dumbbell Press",
+      aliases: ["DB Incline Press"],
+    }, temporary.database, performedAt);
+    const session = createWorkoutSession({
+      operationId: "fixture-context-session",
+      performedAt: performedAt.toISOString(),
+      workoutType: "push",
+      sessionName: "Normalized Push",
+      readiness: 8,
+      sorenessLevel: 2,
+      painLevel: 0,
+      recoveryNotes: "Bounded recovery context.",
+      notes: "NORMALIZED_PRIVATE_SESSION_NOTE",
+    }, temporary.database, performedAt);
+    const exercise = addWorkoutExercise({
+      operationId: "fixture-context-exercise",
+      workoutSessionId: session.session.id,
+      exerciseName: "DB Incline Press",
+      exerciseOrder: 1,
+      plannedTarget: {
+        sets: 2,
+        repsMin: 8,
+        repsMax: 10,
+        weight: 60,
+        weightUnit: "lb",
+      },
+      notes: "NORMALIZED_PRIVATE_EXERCISE_NOTE",
+    }, temporary.database, performedAt);
+
+    addWorkoutSet({
+      operationId: "fixture-context-set-1",
+      workoutExerciseId: exercise.exercise.id,
+      setOrder: 1,
+      setType: "warmup",
+      reps: 12,
+      weight: 30,
+      weightUnit: "lb",
+      notes: "NORMALIZED_PRIVATE_SET_NOTE",
+    }, temporary.database, performedAt);
+    addWorkoutSet({
+      operationId: "fixture-context-set-2",
+      workoutExerciseId: exercise.exercise.id,
+      setOrder: 2,
+      setType: "working",
+      reps: 9,
+      weight: 60,
+      weightUnit: "lb",
+      rpe: 9,
+      rir: 1,
+    }, temporary.database, performedAt);
+    completeWorkoutSession({
+      workoutSessionId: session.session.id,
+      completedAt: performedAt.toISOString(),
+    }, temporary.database, performedAt);
+
+    const provider = new WorkoutContextProvider(
+      (limit) => getRecentWorkoutsForContext(
+        limit,
+        temporary.database,
+      ),
+      "UTC",
+      (limit) => getRecentNormalizedWorkoutsForContext(
+        limit,
+        temporary.database,
+      ),
+    );
+    const result = provider.getContext({
+      analysisRequest: createRequest(
+        ["workouts"],
+        "fixture-normalized-workout-provider",
+      ),
+      maxRecords: 2,
+    });
+    const normalized = result.items[0]?.data as {
+      format: string;
+      readiness: number;
+      recoveryNotes: string;
+      exercises: Array<{
+        exerciseKey: string;
+        canonicalName: string;
+        sets: Array<{
+          order: number;
+          type: string;
+          reps: number;
+          weight: number;
+          weightUnit: string;
+          rpe: number | null;
+          rir: number | null;
+        }>;
+      }>;
+    };
+    const serialized = JSON.stringify(result);
+
+    assert.equal(result.items.length, 2);
+    assert.equal(result.truncated, true);
+    assert.equal(normalized.format, "normalized");
+    assert.equal(normalized.readiness, 8);
+    assert.equal(normalized.recoveryNotes, "Bounded recovery context.");
+    assert.equal(
+      normalized.exercises[0]?.exerciseKey,
+      "incline dumbbell press",
+    );
+    assert.equal(
+      normalized.exercises[0]?.canonicalName,
+      "Incline Dumbbell Press",
+    );
+    assert.deepEqual(
+      normalized.exercises[0]?.sets.map((set) => set.type),
+      ["warmup", "working"],
+    );
+    assert.equal(normalized.exercises[0]?.sets[1]?.rpe, 9);
+    assert.equal(normalized.exercises[0]?.sets[1]?.rir, 1);
+
+    for (const forbidden of [
+      "operationId",
+      "legacyWorkoutId",
+      "rawTranscript",
+      "NORMALIZED_PRIVATE_SESSION_NOTE",
+      "NORMALIZED_PRIVATE_EXERCISE_NOTE",
+      "NORMALIZED_PRIVATE_SET_NOTE",
+    ]) {
+      assert.equal(serialized.includes(forbidden), false);
+    }
+  } finally {
+    temporary.close();
+  }
+});
+
+test("default workout context remains legacy-compatible before migration", async () => {
+  const temporary = createTemporaryAnalysisDatabase({
+    currentSchema: true,
+    migrate: false,
+  });
+
+  try {
+    const assembler = createDefaultContextAssembler({
+      database: temporary.database,
+      now: () => fixedNow,
+      timeZone: "UTC",
+    });
+    const context = await assembler.assemble(
+      createRequest(["workouts"], "fixture-pre-migration-context"),
+    );
+    const section = getSection(context.sections, "workouts");
+
+    assert.equal(section?.data.length, 1);
+    assert.equal(
+      (section?.data[0] as { id?: string }).id,
+      "fixture-workout-001",
+    );
   } finally {
     temporary.close();
   }

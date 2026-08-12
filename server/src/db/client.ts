@@ -11,6 +11,7 @@ export function createDatabase(
   const database = drizzle(fileName);
 
   database.$client.exec("PRAGMA foreign_keys = ON");
+  database.$client.exec("PRAGMA busy_timeout = 5000");
 
   return database;
 }

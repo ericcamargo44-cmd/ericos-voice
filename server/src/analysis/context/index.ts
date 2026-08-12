@@ -7,6 +7,9 @@ import {
   getRecentWorkoutsForContext,
 } from "../../db/repository.js";
 import {
+  getRecentNormalizedWorkoutsForContext,
+} from "../../fitness/repository.js";
+import {
   ContextAssembler,
 } from "./assembler.js";
 import {
@@ -48,6 +51,10 @@ export function createDefaultContextAssembler(
           getContextDatabase(),
         ),
         timeZone,
+        (limit) => getRecentNormalizedWorkoutsForContext(
+          limit,
+          getContextDatabase(),
+        ),
       ),
       new ProjectContextProvider(
         (limit) => getActiveProjectsForContext(

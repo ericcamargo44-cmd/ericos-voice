@@ -1,10 +1,21 @@
+import { sql } from "drizzle-orm";
 import {
+    check,
     index,
     integer,
+    real,
     sqliteTable,
     text,
     uniqueIndex,
   } from "drizzle-orm/sqlite-core";
+import type {
+  DistanceUnit,
+  PlannedExerciseTarget,
+  WeightUnit,
+  WorkoutSessionStatus,
+  WorkoutSetStatus,
+  WorkoutSetType,
+} from "../fitness/contracts.js";
 import type {
   AnalysisStatus,
   AnalysisType,
@@ -232,6 +243,279 @@ export const analysisSources = sqliteTable(
     uniqueIndex("analysis_sources_run_url_unique").on(
       table.analysisRunId,
       table.url,
+    ),
+  ],
+);
+
+export const exerciseCatalog = sqliteTable(
+  "exercise_catalog",
+  {
+    id: text("id").primaryKey(),
+    canonicalName: text("canonical_name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    category: text("category"),
+    muscleGroups: text("muscle_groups_json", {
+      mode: "json",
+    }).$type<string[]>().notNull().default([]),
+    equipment: text("equipment"),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("exercise_catalog_normalized_name_unique").on(
+      table.normalizedName,
+    ),
+  ],
+);
+
+export const exerciseAliases = sqliteTable(
+  "exercise_aliases",
+  {
+    id: text("id").primaryKey(),
+    exerciseId: text("exercise_id")
+      .notNull()
+      .references(() => exerciseCatalog.id, {
+        onDelete: "cascade",
+      }),
+    alias: text("alias").notNull(),
+    normalizedAlias: text("normalized_alias").notNull(),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("exercise_aliases_normalized_alias_unique").on(
+      table.normalizedAlias,
+    ),
+    index("exercise_aliases_exercise_id_idx").on(table.exerciseId),
+  ],
+);
+
+export const workoutSessions = sqliteTable(
+  "workout_sessions",
+  {
+    id: text("id").primaryKey(),
+    operationId: text("operation_id").notNull().unique(),
+    legacyWorkoutId: text("legacy_workout_id")
+      .unique()
+      .references(() => workouts.id, {
+        onDelete: "set null",
+      }),
+    performedAt: integer("performed_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    workoutType: text("workout_type")
+      .$type<WorkoutType>()
+      .notNull()
+      .default("other"),
+    sessionName: text("session_name"),
+    status: text("status")
+      .$type<WorkoutSessionStatus>()
+      .notNull()
+      .default("in_progress"),
+    durationMinutes: integer("duration_minutes"),
+    basketballMinutes: integer("basketball_minutes"),
+    readiness: integer("readiness"),
+    energyBefore: integer("energy_before"),
+    energyAfter: integer("energy_after"),
+    sorenessLevel: integer("soreness_level"),
+    painLevel: integer("pain_level"),
+    sleepQuality: integer("sleep_quality"),
+    sorenessNotes: text("soreness_notes"),
+    painNotes: text("pain_notes"),
+    recoveryNotes: text("recovery_notes"),
+    notes: text("notes"),
+    source: text("source").notNull().default("voice"),
+    completedAt: integer("completed_at", {
+      mode: "timestamp_ms",
+    }),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    index("workout_sessions_performed_at_idx").on(table.performedAt),
+    index("workout_sessions_status_idx").on(table.status),
+    check(
+      "workout_sessions_status_check",
+      sql`${table.status} in ('planned', 'in_progress', 'completed', 'cancelled')`,
+    ),
+    check(
+      "workout_sessions_duration_check",
+      sql`${table.durationMinutes} is null or (${table.durationMinutes} between 1 and 600)`,
+    ),
+    check(
+      "workout_sessions_basketball_duration_check",
+      sql`${table.basketballMinutes} is null or (${table.basketballMinutes} between 1 and 600)`,
+    ),
+    check(
+      "workout_sessions_readiness_check",
+      sql`${table.readiness} is null or (${table.readiness} between 1 and 10)`,
+    ),
+    check(
+      "workout_sessions_energy_before_check",
+      sql`${table.energyBefore} is null or (${table.energyBefore} between 1 and 10)`,
+    ),
+    check(
+      "workout_sessions_energy_after_check",
+      sql`${table.energyAfter} is null or (${table.energyAfter} between 1 and 10)`,
+    ),
+    check(
+      "workout_sessions_soreness_check",
+      sql`${table.sorenessLevel} is null or (${table.sorenessLevel} between 0 and 10)`,
+    ),
+    check(
+      "workout_sessions_pain_check",
+      sql`${table.painLevel} is null or (${table.painLevel} between 0 and 10)`,
+    ),
+    check(
+      "workout_sessions_sleep_check",
+      sql`${table.sleepQuality} is null or (${table.sleepQuality} between 1 and 10)`,
+    ),
+  ],
+);
+
+export const workoutSessionExercises = sqliteTable(
+  "workout_session_exercises",
+  {
+    id: text("id").primaryKey(),
+    operationId: text("operation_id").notNull().unique(),
+    workoutSessionId: text("workout_session_id")
+      .notNull()
+      .references(() => workoutSessions.id, {
+        onDelete: "cascade",
+      }),
+    exerciseId: text("exercise_id")
+      .notNull()
+      .references(() => exerciseCatalog.id, {
+        onDelete: "restrict",
+      }),
+    displayName: text("display_name").notNull(),
+    exerciseOrder: integer("exercise_order").notNull(),
+    plannedTarget: text("planned_target_json", {
+      mode: "json",
+    }).$type<PlannedExerciseTarget>(),
+    notes: text("notes"),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("workout_session_exercises_order_unique").on(
+      table.workoutSessionId,
+      table.exerciseOrder,
+    ),
+    index("workout_session_exercises_exercise_id_idx").on(
+      table.exerciseId,
+    ),
+    check(
+      "workout_session_exercises_order_check",
+      sql`${table.exerciseOrder} between 1 and 1000`,
+    ),
+  ],
+);
+
+export const workoutSets = sqliteTable(
+  "workout_sets",
+  {
+    id: text("id").primaryKey(),
+    operationId: text("operation_id").notNull().unique(),
+    workoutExerciseId: text("workout_exercise_id")
+      .notNull()
+      .references(() => workoutSessionExercises.id, {
+        onDelete: "cascade",
+      }),
+    setOrder: integer("set_order").notNull(),
+    setType: text("set_type")
+      .$type<WorkoutSetType>()
+      .notNull()
+      .default("working"),
+    status: text("status")
+      .$type<WorkoutSetStatus>()
+      .notNull()
+      .default("completed"),
+    reps: integer("reps"),
+    weight: real("weight"),
+    weightUnit: text("weight_unit").$type<WeightUnit>(),
+    rpe: real("rpe"),
+    rir: real("rir"),
+    durationSeconds: integer("duration_seconds"),
+    distance: real("distance"),
+    distanceUnit: text("distance_unit").$type<DistanceUnit>(),
+    performedAt: integer("performed_at", {
+      mode: "timestamp_ms",
+    }),
+    notes: text("notes"),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("workout_sets_order_unique").on(
+      table.workoutExerciseId,
+      table.setOrder,
+    ),
+    index("workout_sets_exercise_id_idx").on(table.workoutExerciseId),
+    check(
+      "workout_sets_order_check",
+      sql`${table.setOrder} between 1 and 1000`,
+    ),
+    check(
+      "workout_sets_type_check",
+      sql`${table.setType} in ('warmup', 'working', 'backoff', 'drop', 'failure', 'timed', 'other')`,
+    ),
+    check(
+      "workout_sets_status_check",
+      sql`${table.status} in ('completed', 'skipped')`,
+    ),
+    check(
+      "workout_sets_reps_check",
+      sql`${table.reps} is null or (${table.reps} between 1 and 1000)`,
+    ),
+    check(
+      "workout_sets_weight_check",
+      sql`${table.weight} is null or (${table.weight} between 0 and 5000)`,
+    ),
+    check(
+      "workout_sets_weight_unit_check",
+      sql`((${table.weight} is null and ${table.weightUnit} is null) or (${table.weight} is not null and ${table.weightUnit} in ('lb', 'kg')))`,
+    ),
+    check(
+      "workout_sets_rpe_check",
+      sql`${table.rpe} is null or (${table.rpe} between 1 and 10)`,
+    ),
+    check(
+      "workout_sets_rir_check",
+      sql`${table.rir} is null or (${table.rir} between 0 and 10)`,
+    ),
+    check(
+      "workout_sets_duration_check",
+      sql`${table.durationSeconds} is null or (${table.durationSeconds} between 1 and 86400)`,
+    ),
+    check(
+      "workout_sets_distance_check",
+      sql`${table.distance} is null or (${table.distance} > 0 and ${table.distance} <= 1000000)`,
+    ),
+    check(
+      "workout_sets_distance_unit_check",
+      sql`((${table.distance} is null and ${table.distanceUnit} is null) or (${table.distance} is not null and ${table.distanceUnit} in ('m', 'km', 'ft', 'mi')))`,
+    ),
+    check(
+      "workout_sets_completed_metric_check",
+      sql`${table.status} != 'completed' or ${table.reps} is not null or ${table.durationSeconds} is not null or ${table.distance} is not null`,
     ),
   ],
 );
