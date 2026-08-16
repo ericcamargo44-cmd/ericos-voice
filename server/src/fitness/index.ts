@@ -3,5 +3,7 @@ export * from "./activeWorkout.js";
 export * from "./config.js";
 export * from "./importContracts.js";
 export * from "./repository.js";
+export * from "./templateContracts.js";
+export * from "./templateRepository.js";
 export * from "./workoutImportParser.js";
 export * from "./workoutImportService.js";

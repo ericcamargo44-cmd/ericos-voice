@@ -15,6 +15,7 @@ import type {
   WorkoutSessionStatus,
   WorkoutSetStatus,
   WorkoutSetType,
+  WorkoutTemplateStatus,
 } from "../fitness/contracts.js";
 import type {
   AnalysisStatus,
@@ -295,6 +296,104 @@ export const exerciseAliases = sqliteTable(
   ],
 );
 
+export const workoutTemplates = sqliteTable(
+  "workout_templates",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    workoutType: text("workout_type").$type<WorkoutType>(),
+    status: text("status")
+      .$type<WorkoutTemplateStatus>()
+      .notNull()
+      .default("active"),
+    notes: text("notes"),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("workout_templates_normalized_name_unique").on(
+      table.normalizedName,
+    ),
+    index("workout_templates_status_idx").on(table.status),
+    check(
+      "workout_templates_status_check",
+      sql`${table.status} in ('active', 'archived')`,
+    ),
+  ],
+);
+
+export const workoutTemplateExercises = sqliteTable(
+  "workout_template_exercises",
+  {
+    id: text("id").primaryKey(),
+    templateId: text("template_id")
+      .notNull()
+      .references(() => workoutTemplates.id, {
+        onDelete: "cascade",
+      }),
+    exerciseId: text("exercise_id")
+      .notNull()
+      .references(() => exerciseCatalog.id, {
+        onDelete: "restrict",
+      }),
+    exerciseOrder: integer("exercise_order").notNull(),
+    plannedTarget: text("planned_target_json", {
+      mode: "json",
+    }).$type<PlannedExerciseTarget>().notNull(),
+    notes: text("notes"),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("workout_template_exercises_order_unique").on(
+      table.templateId,
+      table.exerciseOrder,
+    ),
+    uniqueIndex("workout_template_exercises_identity_unique").on(
+      table.templateId,
+      table.exerciseId,
+    ),
+    index("workout_template_exercises_exercise_id_idx").on(
+      table.exerciseId,
+    ),
+    check(
+      "workout_template_exercises_order_check",
+      sql`${table.exerciseOrder} between 1 and 100`,
+    ),
+  ],
+);
+
+export const workoutTemplateOperations = sqliteTable(
+  "workout_template_operations",
+  {
+    operationId: text("operation_id").primaryKey(),
+    operationType: text("operation_type").notNull(),
+    requestHash: text("request_hash").notNull(),
+    templateId: text("template_id")
+      .notNull()
+      .references(() => workoutTemplates.id, {
+        onDelete: "restrict",
+      }),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    index("workout_template_operations_template_id_idx").on(
+      table.templateId,
+    ),
+  ],
+);
+
 export const workoutSessions = sqliteTable(
   "workout_sessions",
   {
@@ -304,6 +403,10 @@ export const workoutSessions = sqliteTable(
       .unique()
       .references(() => workouts.id, {
         onDelete: "set null",
+      }),
+    sourceTemplateId: text("source_template_id")
+      .references(() => workoutTemplates.id, {
+        onDelete: "restrict",
       }),
     performedAt: integer("performed_at", {
       mode: "timestamp_ms",
@@ -343,6 +446,9 @@ export const workoutSessions = sqliteTable(
   (table) => [
     index("workout_sessions_performed_at_idx").on(table.performedAt),
     index("workout_sessions_status_idx").on(table.status),
+    index("workout_sessions_source_template_id_idx").on(
+      table.sourceTemplateId,
+    ),
     check(
       "workout_sessions_status_check",
       sql`${table.status} in ('planned', 'in_progress', 'completed', 'cancelled')`,

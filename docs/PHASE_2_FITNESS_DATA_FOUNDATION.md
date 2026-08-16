@@ -263,6 +263,101 @@ the raw scratchpad, operation ID, exercise names, or complete workout details.
 Direct phone or Watch capture can eventually replace the scratchpad without
 changing this normalized persistence boundary.
 
+## Workout templates and planned session snapshots
+
+Child 4 adds reusable local workout templates without changing normalized
+performed-set storage. The three concepts remain deliberately separate:
+
+- **Template** — a reusable future plan that may be edited or archived.
+- **Workout session snapshot** — the historical planned truth copied when a
+  template workout starts.
+- **Performed sets** — the actual training outcome recorded during the
+  in-progress workout.
+
+The additive template schema contains:
+
+- `workout_templates` for a unique normalized name, optional workout type,
+  active/archived status, bounded notes, and timestamps;
+- `workout_template_exercises` for stable exercise-catalog identity,
+  deterministic order, strict planned-target JSON, bounded notes, and
+  timestamps; and
+- `workout_template_operations` for application/database-level operation-ID
+  reservation, request-hash conflict detection, and duplicate-write safety.
+
+No planned-set table is needed for V1. The existing planned-target JSON was
+already stored independently on each normalized session exercise and already
+supported set count, rep range, load/unit, RPE/RIR, and a bounded target note.
+Child 4 extends that strict contract with an optional set type, duration, and
+distance/unit. All values are bounded, min/max rep relationships are checked,
+load and distance units are paired with their values, unknown fields are
+rejected, and progression prose or executable expressions are not structured
+targets. Template targets store an explicit `working` set type when callers do
+not specify another supported type.
+
+Template exercises resolve canonical names and aliases through the stable
+exercise catalog without fuzzy matching. An unmatched exercise is blocked
+until the caller explicitly confirms creation through the existing exercise
+identity path. A template cannot contain the same stable exercise identity
+twice. Append order is contiguous and bounded to 100 exercises. Reordering
+must name every current exercise exactly once; removal compacts the remaining
+order. These mutations affect the reusable template only.
+
+Starting a template is one immediate SQLite transaction. The operation:
+
+1. reserves and validates the local operation ID;
+2. resolves an active, non-empty template;
+3. enforces the single `in_progress` workout invariant;
+4. creates one normalized workout session with the template name/type;
+5. copies every ordered exercise and planned target into
+   `workout_session_exercises`; and
+6. leaves `workout_sets` empty for actual performance logging.
+
+There is no live reference lookup for planned data after the start. Editing a
+template from 70 lb to 75 lb does not change an already-started or completed
+session's 70 lb snapshot; the next start receives 75 lb. Template removal or
+archive also cannot delete or mutate session exercises or performed sets.
+The copied session name preserves human-readable historical presentation.
+`workout_sessions.source_template_id` also records nullable stable internal
+provenance for lineage queries across template renames. It is a foreign key
+with `ON DELETE RESTRICT`, which is compatible with the archive-only template
+lifecycle and can never cascade into workout history. The field is grouping
+metadata only: historical presentation still uses the session-name snapshot,
+and historical plan correctness still uses the copied planned targets and
+performed sets. Ad-hoc workouts and scratchpad imports leave it `NULL`.
+
+Templates use a simple `active`/`archived` lifecycle. Normal listing returns
+active templates only. Archived templates remain readable when explicitly
+requested, preserve all workout history, and cannot be started or edited.
+Templates are not destructively deleted and do not require ad-hoc, imported,
+legacy, or earlier normalized workouts to acquire a fake template.
+
+The local template tools are:
+
+- `create_workout_template` and `update_workout_template`;
+- `add_template_exercise`, `update_template_exercise`,
+  `remove_template_exercise`, and `reorder_template_exercises`;
+- `list_workout_templates` and `get_workout_template`;
+- `archive_workout_template`; and
+- `start_workout_from_template`.
+
+Routine template reads and writes never invoke Terra, Realtime model parsing,
+web research, or another external service. Luna routes explicit requests such
+as “Start Push A” and “What's in Push A?” to these local tools. EricOS does not
+infer a schedule from available templates. Generic tool auditing retains only
+bounded flags, statuses, counts, actions, and duplicate state; it excludes
+template names, notes, targets, operation IDs, internal IDs, and workout
+history.
+
+The current-workout and historical normalized-workout projections already
+keep `plannedTarget` beside, rather than inside, the performed `sets` array.
+The bounded workouts Context Assembler therefore includes the session's
+planned snapshot and performed data without injecting full reusable template
+definitions or exposing internal IDs, operation IDs, or raw transcripts.
+
+Still deferred are progression scoring, next-load decisions, automatic target
+changes, deloads, substitutions, program/week scheduling, mesocycles, coaching
+prompts, web research, charts, and mobile or Watch capture.
+
 ## Context Assembler
 
 The workouts provider merges bounded legacy and normalized histories in

@@ -45,6 +45,11 @@ export const workoutSetStatusSchema = z.enum([
   "skipped",
 ]);
 
+export const workoutTemplateStatusSchema = z.enum([
+  "active",
+  "archived",
+]);
+
 export const weightUnitSchema = z.enum(["lb", "kg"]);
 export const distanceUnitSchema = z.enum([
   "m",
@@ -102,6 +107,7 @@ export const exerciseCatalogInputSchema = z.object({
 });
 
 export const plannedExerciseTargetSchema = z.object({
+  setType: workoutSetTypeSchema.optional(),
   sets: z.number().int().min(1).max(100).optional(),
   repsMin: z.number().int().min(1).max(1_000).optional(),
   repsMax: z.number().int().min(1).max(1_000).optional(),
@@ -109,6 +115,9 @@ export const plannedExerciseTargetSchema = z.object({
   weightUnit: weightUnitSchema.optional(),
   targetRpe: z.number().finite().min(1).max(10).optional(),
   targetRir: z.number().finite().min(0).max(10).optional(),
+  durationSeconds: z.number().int().min(1).max(86_400).optional(),
+  distance: z.number().finite().positive().max(1_000_000).optional(),
+  distanceUnit: distanceUnitSchema.optional(),
   notes: z.string().trim().min(1).max(500).optional(),
 }).strict().superRefine((value, context) => {
   if ((value.weight === undefined) !==
@@ -127,6 +136,15 @@ export const plannedExerciseTargetSchema = z.object({
       code: "custom",
       path: ["repsMax"],
       message: "Maximum planned reps must be at least the minimum.",
+    });
+  }
+
+  if ((value.distance === undefined) !==
+      (value.distanceUnit === undefined)) {
+    context.addIssue({
+      code: "custom",
+      path: ["distanceUnit"],
+      message: "Planned distance and distance unit must be provided together.",
     });
   }
 });
@@ -402,5 +420,8 @@ export type WorkoutSessionStatus = z.infer<
 >;
 export type WorkoutSetType = z.infer<typeof workoutSetTypeSchema>;
 export type WorkoutSetStatus = z.infer<typeof workoutSetStatusSchema>;
+export type WorkoutTemplateStatus = z.infer<
+  typeof workoutTemplateStatusSchema
+>;
 export type WeightUnit = z.infer<typeof weightUnitSchema>;
 export type DistanceUnit = z.infer<typeof distanceUnitSchema>;

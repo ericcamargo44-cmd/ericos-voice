@@ -36,6 +36,9 @@ import {
 import {
   createFitnessRealtimeTools,
 } from "./lib/fitnessRealtimeTools";
+import {
+  createTemplateRealtimeTools,
+} from "./lib/templateRealtimeTools";
 import type {
   AnalysisResult,
   AnalysisSummary,
@@ -1598,6 +1601,34 @@ setActiveSkill("Workout Coach");
       });
 
       const {
+        createWorkoutTemplateTool,
+        updateWorkoutTemplateTool,
+        addTemplateExerciseTool,
+        updateTemplateExerciseTool,
+        removeTemplateExerciseTool,
+        reorderTemplateExercisesTool,
+        listWorkoutTemplatesTool,
+        getWorkoutTemplateTool,
+        archiveWorkoutTemplateTool,
+        startWorkoutFromTemplateTool,
+      } = createTemplateRealtimeTools({
+        callTool: (toolName, input) => callTool(toolName, input),
+        getOperationId: (action, input) => {
+          const logicalRequestId =
+            lastRoutedUserMessageRef.current ??
+            `fallback:${action}:${JSON.stringify(input)}`;
+
+          return fitnessOperationIdsRef.current.getOrCreate(
+            logicalRequestId,
+            action,
+            input,
+          );
+        },
+        recordActivity: resetIdleTimer,
+        activateWorkout: () => setActiveSkill("Workout Coach"),
+      });
+
+      const {
         runDeepAnalysisTool,
         getRecentAnalysesTool,
         getAnalysisTool,
@@ -1674,6 +1705,7 @@ ROUTING RULES
 - Answer greetings, casual conversation, simple explanations, straightforward stable general knowledge, and very simple reasoning directly without tools. For example, answer "What's a REST API?" directly and do not call Terra.
 - If Eric explicitly says "morning briefing" or asks to be briefed on his day, call get_morning_briefing before answering.
 - For a NEW workout, active workout, exercise addition, individual set, set correction, skipped set, completion, or cancellation, use the normalized local fitness tools. Never use Terra for these actions.
+- Workout templates are reusable local plans. Use the template tools to create, read, edit, reorder, archive, or start a named template; never use Terra for routine template operations.
 - Use save_workout_checkin only for explicit one-shot retrospective legacy check-ins, not for a new or active normalized workout.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
@@ -1706,6 +1738,11 @@ MORNING BRIEFING
 
 WORKOUT CHECK-INS
 - "Start my push workout" calls start_workout_session. Do not silently replace an active workout.
+- "Start Push A" calls start_workout_from_template, while an ad-hoc request such as "start a push workout" calls start_workout_session.
+- "What's in Push A?" calls get_workout_template. Listing, reading, and editing templates are local operations and do not imply a schedule.
+- If Eric asks what he is supposed to do today, do not invent scheduling. List or read templates only when that answers his explicit request.
+- Adding an unmatched exercise to a template requires explicit confirmation before confirmExerciseCreation may be true. Never fuzzy-match exercise names.
+- Template edits affect future starts only. Never claim an already-started workout plan changed when its source template changes.
 - "Add incline dumbbell press" calls add_workout_exercise. The server appends exercise order and resolves canonical names or aliases.
 - "70 for 9" calls log_workout_set. Include a unit only when Eric states one; when omitted, the server applies its configured default and still persists an explicit unit.
 - Omit exerciseName only when the user clearly refers to the most recently added exercise.
@@ -1750,6 +1787,16 @@ External actions are not enabled yet.
           getPreviousExercisePerformanceTool,
           completeWorkoutSessionTool,
           cancelWorkoutSessionTool,
+          createWorkoutTemplateTool,
+          updateWorkoutTemplateTool,
+          addTemplateExerciseTool,
+          updateTemplateExerciseTool,
+          removeTemplateExerciseTool,
+          reorderTemplateExercisesTool,
+          listWorkoutTemplatesTool,
+          getWorkoutTemplateTool,
+          archiveWorkoutTemplateTool,
+          startWorkoutFromTemplateTool,
           saveWorkoutTool,
           getRecentWorkoutsTool,
           createProjectTool,

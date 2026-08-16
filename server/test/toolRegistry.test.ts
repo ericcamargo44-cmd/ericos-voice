@@ -22,6 +22,16 @@ const expectedMetadata = {
   get_previous_exercise_performance: "read",
   complete_workout_session: "write",
   cancel_workout_session: "write",
+  create_workout_template: "write",
+  update_workout_template: "write",
+  add_template_exercise: "write",
+  update_template_exercise: "write",
+  remove_template_exercise: "write",
+  reorder_template_exercises: "write",
+  list_workout_templates: "read",
+  get_workout_template: "read",
+  archive_workout_template: "write",
+  start_workout_from_template: "write",
   parse_workout_import: "read",
   confirm_workout_import: "write",
   run_deep_analysis: "read",
@@ -211,5 +221,47 @@ test("workout import schemas separate preview from explicit confirmation", () =>
     rawNote: "Push\nFixture press\n70x9",
     operationId: "fixture-workout-import",
     preview: { arbitrary: "client data" },
+  }).success, false);
+});
+
+test("workout template schemas are strict operation-based local contracts", () => {
+  const createTemplate = getRegisteredTool("create_workout_template");
+  const addExercise = getRegisteredTool("add_template_exercise");
+  const startTemplate = getRegisteredTool("start_workout_from_template");
+
+  assert.ok(createTemplate);
+  assert.ok(addExercise);
+  assert.ok(startTemplate);
+  assert.equal(createTemplate.inputSchema.safeParse({
+    operationId: "registry-template-create",
+    name: "Fixture Push",
+    workoutType: "push",
+  }).success, true);
+  assert.equal(addExercise.inputSchema.safeParse({
+    operationId: "registry-template-exercise",
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    plannedTarget: {
+      setType: "working",
+      sets: 3,
+      repsMin: 8,
+      repsMax: 10,
+      weight: 70,
+      weightUnit: "lb",
+    },
+  }).success, true);
+  assert.equal(addExercise.inputSchema.safeParse({
+    operationId: "registry-template-progression",
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    plannedTarget: {
+      sets: 3,
+      progression: "add weight next week",
+    },
+  }).success, false);
+  assert.equal(startTemplate.inputSchema.safeParse({
+    operationId: "registry-template-start",
+    templateName: "Fixture Push",
+    model: "not-allowed",
   }).success, false);
 });

@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { migrateDatabase } from "../src/db/migrations.js";
+import {
+  migrateDatabase,
+  migrationsFolder,
+} from "../src/db/migrations.js";
 import {
   createTemporaryAnalysisDatabase,
 } from "./support/temporaryAnalysisDatabase.js";
@@ -118,6 +128,9 @@ test("the baseline migration creates a fresh complete schema", () => {
         "workout_sessions",
         "workout_session_exercises",
         "workout_sets",
+        "workout_templates",
+        "workout_template_exercises",
+        "workout_template_operations",
         "__drizzle_migrations",
       ]) {
         assert.ok(tables.includes(table), `${table} must exist`);
@@ -190,6 +203,12 @@ test("the baseline migration creates a fresh complete schema", () => {
         ["exercise_aliases", "exercise_id", "exercise_catalog", "id"],
         ["workout_sessions", "legacy_workout_id", "workouts", "id"],
         [
+          "workout_sessions",
+          "source_template_id",
+          "workout_templates",
+          "id",
+        ],
+        [
           "workout_session_exercises",
           "workout_session_id",
           "workout_sessions",
@@ -205,6 +224,24 @@ test("the baseline migration creates a fresh complete schema", () => {
           "workout_sets",
           "workout_exercise_id",
           "workout_session_exercises",
+          "id",
+        ],
+        [
+          "workout_template_exercises",
+          "template_id",
+          "workout_templates",
+          "id",
+        ],
+        [
+          "workout_template_exercises",
+          "exercise_id",
+          "exercise_catalog",
+          "id",
+        ],
+        [
+          "workout_template_operations",
+          "template_id",
+          "workout_templates",
           "id",
         ],
       ] as const;
@@ -251,6 +288,9 @@ test("the baseline migration preserves the current MVP schema and rows", () => {
       assert.ok(tables.includes("workout_sessions"));
       assert.ok(tables.includes("workout_session_exercises"));
       assert.ok(tables.includes("workout_sets"));
+      assert.ok(tables.includes("workout_templates"));
+      assert.ok(tables.includes("workout_template_exercises"));
+      assert.ok(tables.includes("workout_template_operations"));
 
       for (const [table, expectedColumns] of Object.entries(
         expectedCurrentColumns,
@@ -289,6 +329,9 @@ test("the baseline migration preserves the current MVP schema and rows", () => {
         "workout_sessions",
         "workout_session_exercises",
         "workout_sets",
+        "workout_templates",
+        "workout_template_exercises",
+        "workout_template_operations",
       ]) {
         const count = database
           .prepare(`SELECT COUNT(*) AS count FROM ${table}`)
@@ -382,8 +425,8 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
       .get() as { count: number };
 
     assert.deepEqual(secondSchema, firstSchema);
-    assert.equal(firstMigrationCount.count, 2);
-    assert.equal(secondMigrationCount.count, 2);
+    assert.equal(firstMigrationCount.count, 3);
+    assert.equal(secondMigrationCount.count, 3);
 
     temporary.inspect((database) => {
       for (const [table, expectedCount] of [
@@ -397,6 +440,9 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
         ["workout_sessions", 0],
         ["workout_session_exercises", 0],
         ["workout_sets", 0],
+        ["workout_templates", 0],
+        ["workout_template_exercises", 0],
+        ["workout_template_operations", 0],
       ] as const) {
         const count = database
           .prepare(`SELECT COUNT(*) AS count FROM ${table}`)
@@ -417,5 +463,150 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
     });
   } finally {
     temporary.close();
+  }
+});
+
+test("the Child 4 migration preserves a populated Phase 2 database", () => {
+  const temporary = createTemporaryAnalysisDatabase({
+    currentSchema: true,
+    migrate: false,
+  });
+  const partialMigrations = mkdtempSync(
+    join(tmpdir(), "ericos-phase2-migrations-"),
+  );
+
+  try {
+    for (const folder of [
+      "20260808031638_damp_molly_hayes",
+      "20260811225748_rainy_queen_noir",
+    ]) {
+      cpSync(
+        join(migrationsFolder, folder),
+        join(partialMigrations, folder),
+        { recursive: true },
+      );
+    }
+
+    migrateDatabase(temporary.database, partialMigrations);
+    temporary.database.$client.exec(`
+      INSERT INTO exercise_catalog (
+        id, canonical_name, normalized_name, category,
+        muscle_groups_json, equipment, created_at, updated_at
+      ) VALUES (
+        'fixture-phase2-exercise', 'Fixture Phase 2 Press',
+        'fixture phase 2 press', 'strength', '[]', 'machine',
+        1786881600000, 1786881600000
+      );
+
+      INSERT INTO workout_sessions (
+        id, operation_id, performed_at, workout_type, session_name,
+        status, source, created_at, updated_at
+      ) VALUES (
+        'fixture-phase2-session', 'fixture-phase2-session-operation',
+        1786881600000, 'push', 'Fixture Phase 2', 'completed',
+        'test', 1786881600000, 1786881600000
+      );
+
+      INSERT INTO workout_session_exercises (
+        id, operation_id, workout_session_id, exercise_id,
+        display_name, exercise_order, planned_target_json,
+        created_at, updated_at
+      ) VALUES (
+        'fixture-phase2-session-exercise',
+        'fixture-phase2-session-exercise-operation',
+        'fixture-phase2-session', 'fixture-phase2-exercise',
+        'Fixture Phase 2 Press', 1,
+        '{"sets":3,"repsMin":8,"repsMax":10}',
+        1786881600000, 1786881600000
+      );
+
+      INSERT INTO workout_sets (
+        id, operation_id, workout_exercise_id, set_order,
+        set_type, status, reps, weight, weight_unit,
+        performed_at, created_at, updated_at
+      ) VALUES (
+        'fixture-phase2-set', 'fixture-phase2-set-operation',
+        'fixture-phase2-session-exercise', 1, 'working',
+        'completed', 9, 70, 'lb', 1786881600000,
+        1786881600000, 1786881600000
+      );
+    `);
+    const preservedCounts = Object.fromEntries(
+      [
+        "workouts",
+        "projects",
+        "tool_runs",
+        "analysis_runs",
+        "analysis_sources",
+        "exercise_catalog",
+        "exercise_aliases",
+        "workout_sessions",
+        "workout_session_exercises",
+        "workout_sets",
+      ].map((table) => [
+        table,
+        (temporary.database.$client.prepare(
+          `SELECT COUNT(*) AS count FROM ${table}`,
+        ).get() as { count: number }).count,
+      ]),
+    );
+
+    migrateDatabase(temporary.database);
+    const firstSchema = getSchemaSignature(temporary.database.$client);
+    migrateDatabase(temporary.database);
+    const secondSchema = getSchemaSignature(temporary.database.$client);
+
+    assert.deepEqual(secondSchema, firstSchema);
+    assert.equal(
+      (temporary.database.$client.prepare(
+        "SELECT COUNT(*) AS count FROM __drizzle_migrations",
+      ).get() as { count: number }).count,
+      3,
+    );
+
+    for (const [table, expectedCount] of Object.entries(preservedCounts)) {
+      const count = temporary.database.$client.prepare(
+        `SELECT COUNT(*) AS count FROM ${table}`,
+      ).get() as { count: number };
+
+      assert.equal(count.count, expectedCount, table);
+    }
+
+    for (const table of [
+      "workout_templates",
+      "workout_template_exercises",
+      "workout_template_operations",
+    ]) {
+      const count = temporary.database.$client.prepare(
+        `SELECT COUNT(*) AS count FROM ${table}`,
+      ).get() as { count: number };
+
+      assert.equal(count.count, 0, table);
+    }
+
+    const sourceTemplateColumn = temporary.database.$client.prepare(
+      "PRAGMA table_info('workout_sessions')",
+    ).all().find((row) =>
+      (row as { name: string }).name === "source_template_id") as
+      | { notnull: number }
+      | undefined;
+    const existingSession = temporary.database.$client.prepare(`
+      SELECT source_template_id AS sourceTemplateId
+      FROM workout_sessions
+      WHERE id = 'fixture-phase2-session'
+    `).get() as { sourceTemplateId: string | null };
+    const sessionIndexes = temporary.database.$client.prepare(
+      "PRAGMA index_list('workout_sessions')",
+    ).all() as Array<{ name: string }>;
+
+    assert.equal(sourceTemplateColumn?.notnull, 0);
+    assert.equal(existingSession.sourceTemplateId, null);
+    assert.ok(sessionIndexes.some((index) =>
+      index.name === "workout_sessions_source_template_id_idx"));
+
+    assertDatabaseHealthy(temporary.database.$client);
+  } finally {
+    temporary.close();
+    rmSync(partialMigrations, { recursive: true, force: true });
   }
 });
