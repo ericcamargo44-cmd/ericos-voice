@@ -756,12 +756,15 @@ app.get(
     });
   },
 );
-app.listen(port, serverHost, () => {
+const httpServer = app.listen(port, serverHost, () => {
   console.log(`EricOS server running at http://localhost:${port}`);
 });
 
+void httpServer;
+
 function releaseWakeWordService() {
     wakeWordService.release();
+    httpServer.close();
   }
   
   process.on(

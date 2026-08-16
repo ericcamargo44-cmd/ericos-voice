@@ -45,7 +45,7 @@ import {
   type TerraHardeningDiagnosticLogger,
 } from "./hardeningDiagnostics.js";
 import {
-  OpenAITerraAdapter,
+  getDefaultOpenAITerraAdapter,
 } from "./openaiAdapter.js";
 import {
   terraModelOutputSchema,
@@ -648,7 +648,7 @@ export function createDefaultTerraService(
     now: options.now,
     timeZone: options.timeZone,
   });
-  const adapter = new OpenAITerraAdapter(config, {
+  const adapter = getDefaultOpenAITerraAdapter(config, {
     apiKey: environment.OPENAI_API_KEY,
   });
 

@@ -37,6 +37,9 @@ import {
   createFitnessRealtimeTools,
 } from "./lib/fitnessRealtimeTools";
 import {
+  createFitnessCoachRealtimeTool,
+} from "./lib/fitnessCoachRealtimeTools";
+import {
   createProgressionRealtimeTools,
 } from "./lib/progressionRealtimeTools";
 import {
@@ -108,6 +111,7 @@ type SkillName =
   | "General"
   | "Morning Briefing"
   | "Workout Coach"
+  | "Fitness Coach"
   | "Project Manager"
   | "Deep Analysis";
 
@@ -1737,6 +1741,59 @@ setActiveSkill("Workout Coach");
           callTool("get_analysis", { analysisId }),
       });
 
+      const runFitnessCoachAnalysisTool =
+        createFitnessCoachRealtimeTool({
+          canStartAnalysis: () =>
+            hasSufficientAnalysisWindow(
+              hardSessionDeadlineRef.current,
+              Date.now(),
+              terraTimeoutMsRef.current,
+            ),
+          getOperationId: (input) => {
+            const logicalRequestId =
+              lastRoutedUserMessageRef.current ??
+              `fallback:${input.question.trim().toLowerCase()}`;
+
+            return fitnessOperationIdsRef.current.getOrCreate(
+              logicalRequestId,
+              "run_fitness_coach_analysis",
+              input,
+            );
+          },
+          beginAnalysis: () => {
+            analysisActivityRef.current.begin(clearIdleTimer);
+            setAnalysisInFlight(true);
+            setAnalysisWebMode("off");
+            setAnalysisError("");
+            setActiveSkill("Fitness Coach");
+            setStatus("Thinking");
+          },
+          finishAnalysis: () => {
+            analysisActivityRef.current.finish(() => {
+              if (sessionRef.current === session) {
+                resetIdleTimer();
+              }
+            });
+            setAnalysisInFlight(
+              analysisActivityRef.current.isInFlight,
+            );
+          },
+          runAnalysis: (input, operationId) =>
+            callTool(
+              "run_fitness_coach_analysis",
+              { ...input, operationId },
+              terraTimeoutMsRef.current + 5_000,
+            ),
+          loadAnalysis: async (analysisId) =>
+            (await fetchAnalysisResult(analysisId)).result,
+          preserveAnalysis: (analysis) => {
+            setLatestAnalysis(analysis);
+            void loadAnalysisHistory();
+          },
+          setAnalysisError,
+          normalizeError: getFriendlyErrorMessage,
+        });
+
       const agent = new RealtimeAgent({
         name: "EricOS",
         instructions: `
@@ -1770,11 +1827,15 @@ ROUTING RULES
 - After the tool returns, give one complete answer rather than beginning the answer twice.
 
 DEEP ANALYSIS
-- Call run_deep_analysis only for substantial reasoning: analysis across multiple saved records, personalized recommendations or plans based on EricOS history, comparisons of saved projects, pattern detection, "based on my recent...", "analyze...", or "what should I change and why?"
-- For analysis of workouts, projects, daily context, or other saved personal history, use webMode=off. This is the default Terra mode.
+- Personal fitness reasoning across saved workout facts uses run_fitness_coach_analysis with web off. Use SESSION_COACHING for how to approach an active workout, PLATEAU_ANALYSIS for why one exercise has stalled, PROGRAM_REVIEW for a named template, RECOVERY_ANALYSIS for patterns across numeric recovery history, and PROGRESS_REVIEW for multi-session progress patterns.
+- Keep deterministic fitness questions local: "What did I do last time?" uses get_previous_exercise_performance; "Did I earn 75?" uses evaluate_template_progression; "How recovered am I?" uses evaluate_workout_readiness; "Start Push A" uses start_workout_from_template.
+- Use Fitness Coach for "Why has incline stalled?", "Review Push A.", or "How have I progressed over the last month?" Do not use it for current research; "What does new research say about X?" remains run_deep_analysis with the existing web policy.
+- Fitness Coach is advisory only. Never ask it to mutate a template, workout, target, policy, or schedule. If its result is failure_only, speak only the provided message and stop; do not improvise personalized or generic fitness advice and do not fall back to web research.
+- Call run_deep_analysis only for substantial non-fitness reasoning or explicit external/current research: analysis across multiple saved project or daily-context records, comparisons, pattern detection, "based on my recent...", "analyze...", or "what should I change and why?"
+- For local analysis of projects, daily context, or other non-fitness saved personal history, use webMode=off. This is the default general Terra mode.
 - Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
-- Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" may use Terra; "What did I hit last time?" uses get_previous_exercise_performance.
-- Narrow double-progression and current-session numeric recovery decisions stay local. Broad plateau diagnosis, multi-week exhaustion analysis, deload decisions, or "why has this stalled for a month?" remain deep-analysis questions and must not be answered by deterministic fitness tools.
+- Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" uses run_fitness_coach_analysis; "What did I hit last time?" uses get_previous_exercise_performance.
+- Narrow double-progression and current-session numeric recovery decisions stay local. Broad plateau analysis, multi-week exhaustion analysis or recovery-pattern analysis, program review, or "why has this stalled for a month?" use run_fitness_coach_analysis and must not be answered by deterministic fitness tools.
 - Medical or injury-diagnosis questions such as "what is wrong with my shoulder?" are outside deterministic recovery logic. Never diagnose, claim safety, or claim medical clearance from the recovery tools.
 - Do not call Terra for timeless explanations or casual conversation.
 - Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
@@ -1868,6 +1929,7 @@ External actions are not enabled yet.
           createProjectTool,
           getActiveProjectsTool,
           runDeepAnalysisTool,
+          runFitnessCoachAnalysisTool,
           getRecentAnalysesTool,
           getAnalysisTool,
         ],

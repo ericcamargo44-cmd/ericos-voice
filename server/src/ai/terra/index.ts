@@ -28,7 +28,11 @@ export {
   terraInstructions,
 } from "./instructions.js";
 export {
+  getDefaultOpenAITerraAdapter,
   OpenAITerraAdapter,
+} from "./openaiAdapter.js";
+export type {
+  TerraAdapterProfile,
 } from "./openaiAdapter.js";
 export {
   terraModelOutputSchema,

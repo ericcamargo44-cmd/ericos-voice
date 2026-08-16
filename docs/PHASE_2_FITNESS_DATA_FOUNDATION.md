@@ -551,7 +551,8 @@ deliberate analysis design.
 
 Still deferred are medical interpretation, automatic deloads or load decreases,
 weekly volume changes, exercise substitutions, longitudinal recovery analytics,
-Terra Fitness Coach prompting, web research, charts, and mobile/Watch work.
+fitness web research, charts, and mobile/Watch work. Child 7's bounded Terra
+Fitness Coach layer is documented below.
 
 ## Context Assembler
 
@@ -601,3 +602,80 @@ backup restoration/export so captured history is not discarded.
 - Rest timers, gym workflow redesign, charts, and workout UI redesign
 - Mobile, iPhone, and Apple Watch integration
 - Exercise-science web research
+
+## Child 7: Terra Fitness Coach
+
+Child 7 adds an advisory reasoning layer without changing the fitness or
+analysis database schemas:
+
+`LOCAL FITNESS DATA AND ENGINES -> TERRA FITNESS COACH -> USER-APPROVED ACTION`
+
+The local workout store, planned snapshots, progression engine, and recovery
+engine remain authoritative. Terra interprets a bounded projection of those
+facts; it does not recalculate or overwrite them. It has no write tools, and a
+recommendation cannot update a workout, template, target, policy, or schedule.
+A later explicit Luna request must use the appropriate local mutation tool.
+
+The dedicated `run_fitness_coach_analysis` surface accepts only a current
+question, one mode, optional exact template/exercise names, and an optional
+bounded history limit. The server resolves entities and builds context. The
+client cannot provide database queries, raw context, provider choices, model
+names, prompts, or web configuration. Fitness analyses use the existing Terra
+model/configuration, high reasoning, `store=false`, timeout, output ceiling,
+run/token guards, operation-ID reservation, analysis persistence, and
+failure-only behavior.
+
+### Modes and context order
+
+- `SESSION_COACHING`: active session and planned targets, current deterministic
+  recovery, relevant template progression, then up to five recent same-lineage
+  sessions by default.
+- `PLATEAU_ANALYSIS`: exact exercise identity, one resolved template lineage,
+  target/policy/progression state, then up to ten chronological matching
+  attempts.
+- `PROGRAM_REVIEW`: current or archived named template structure and per-
+  exercise progression state, then up to five same-lineage sessions.
+- `RECOVERY_ANALYSIS`: current recovery decision when a session is active and
+  up to eight completed sessions containing numeric recovery and bounded
+  performance only.
+- `PROGRESS_REVIEW`: optional exact template/exercise scope, current targets and
+  progression when available, then up to eight chronological sessions.
+
+Hard ceilings are ten exercise attempts, eight same-template sessions, twenty
+template/session exercises, twelve sets per exercise, and 24 KiB for the
+fitness bundle. Newest matching rows are selected locally and delivered to
+Terra in chronological order. If the byte ceiling is approached, the oldest
+historical entries are removed deterministically; oversized non-history facts
+fail closed.
+
+Context is split into `deterministicFacts`, `historicalEvidence`, and the
+current `userQuestion`. Safe human labels such as `Push A — 2026-08-12` are
+used for evidence. Raw database IDs, operation IDs, request hashes,
+transcripts, audit history, migration metadata, unrelated projects/workouts,
+and historical free-form pain, soreness, recovery, workout, exercise, or set
+notes are excluded. Numeric recovery signals remain available only in modes
+that need them. Operation IDs are reserved locally for billing/idempotency but
+are deliberately omitted from the serialized model request.
+
+Fitness output is strict and bounded: mode, headline, summary, findings with
+evidence labels and confidence, advisory recommendations with priority and an
+explicit-action flag, cautions, unknowns, and overall confidence. It maps into
+existing `analysis_runs` storage and the existing lazy AnalysisPanel. A title
+marker lets the panel show a Fitness Coach mode label while historical results
+remain retrievable through the normal analysis API.
+
+Personalized Fitness Coach analysis is always web-off in V1. Explicit current
+research continues through the existing general Terra research path and is not
+silently blended into coaching. A missing/ambiguous entity, context error,
+usage guard, timeout, adapter failure, or output-parse failure produces no
+invented coaching answer and no web fallback.
+
+The coach must acknowledge deterministic `HOLD`, `INCREASE`, awaiting,
+unconfigured-progression, `CAUTION`, and `REVIEW_REQUIRED` facts exactly. It may
+be more conservative than recovery policy but cannot upgrade it. It does not
+diagnose injuries or medical conditions, create medical clearance, or invent a
+hidden recovery/progress score.
+
+Child 8 UI expansion, dashboards/charts, a general text composer, automatic
+program creation/template mutation, Apple Health/Watch ingestion, and combined
+personalized-plus-web fitness research remain deferred.

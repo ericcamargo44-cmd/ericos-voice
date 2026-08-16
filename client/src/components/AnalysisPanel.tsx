@@ -144,14 +144,18 @@ export default function AnalysisPanel({
           <header className="analysis-result-header">
             <div>
               <p className="eyebrow">
-                {presentation.usedWeb ? "Verified web research" : "Local EricOS analysis"}
+                {presentation.fitnessCoachMode
+                  ? `Fitness Coach · ${presentation.fitnessCoachMode}`
+                  : presentation.usedWeb
+                    ? "Verified web research"
+                    : "Local EricOS analysis"}
               </p>
               <h3
                 id="analysis-result-heading"
                 ref={resultHeadingRef}
                 tabIndex={-1}
               >
-                {presentation.title}
+                {presentation.displayTitle}
               </h3>
               <p className="analysis-completed-at">
                 Completed {formatTimestamp(presentation.createdAt)}

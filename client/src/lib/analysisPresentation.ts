@@ -36,9 +36,25 @@ export type AnalysisPresentation = Pick<
   | "usedWeb"
   | "createdAt"
 > & {
+  displayTitle: string;
+  fitnessCoachMode: string | null;
   confidenceLabel: "Low" | "Medium" | "High";
   sources: DisplaySource[];
 };
+
+const fitnessCoachTitlePattern =
+  /^Fitness Coach · ([A-Z_]+) · (.+)$/;
+
+function parseFitnessCoachTitle(title: string) {
+  const match = fitnessCoachTitlePattern.exec(title);
+
+  return match
+    ? {
+        mode: match[1].toLowerCase().replaceAll("_", " "),
+        displayTitle: match[2],
+      }
+    : null;
+}
 
 const statusCopy: Record<
   AnalysisPanelState,
@@ -143,9 +159,13 @@ export function getDisplaySources(
 export function toAnalysisPresentation(
   analysis: AnalysisResult,
 ): AnalysisPresentation {
+  const fitnessCoach = parseFitnessCoachTitle(analysis.title);
+
   return {
     id: analysis.id,
     title: analysis.title,
+    displayTitle: fitnessCoach?.displayTitle ?? analysis.title,
+    fitnessCoachMode: fitnessCoach?.mode ?? null,
     spokenSummary: analysis.spokenSummary,
     answerMarkdown: analysis.answerMarkdown,
     keyFindings: analysis.keyFindings,

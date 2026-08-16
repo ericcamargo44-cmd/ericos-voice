@@ -42,6 +42,7 @@ const expectedMetadata = {
   parse_workout_import: "read",
   confirm_workout_import: "write",
   run_deep_analysis: "read",
+  run_fitness_coach_analysis: "read",
   get_recent_analyses: "read",
   get_analysis: "read",
 } as const;

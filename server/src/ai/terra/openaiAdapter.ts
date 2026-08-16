@@ -156,7 +156,10 @@ function getStructuredOutputText(output: unknown): string {
   );
 }
 
-function parseStructuredOutput(output: unknown) {
+function parseStructuredOutput(
+  output: unknown,
+  outputSchema: z.ZodType,
+) {
   const text = getStructuredOutputText(output);
   let parsedJson: unknown;
 
@@ -174,7 +177,7 @@ function parseStructuredOutput(output: unknown) {
     );
   }
 
-  const parsed = terraModelOutputSchema.safeParse(parsedJson);
+  const parsed = outputSchema.safeParse(parsedJson);
 
   if (!parsed.success) {
     throw new TerraStructuredOutputError(
@@ -197,6 +200,25 @@ function parseStructuredOutput(output: unknown) {
 
   return parsed.data;
 }
+
+export type TerraAdapterProfile = {
+  outputSchema: z.ZodType;
+  outputFormatName: string;
+  buildInstructions: typeof buildTerraInstructions;
+  serializeRequest: typeof serializeTerraRequest;
+  mapOutput: (
+    output: unknown,
+    input: TerraAdapterInput,
+  ) => unknown;
+};
+
+const defaultTerraAdapterProfile: TerraAdapterProfile = {
+  outputSchema: terraModelOutputSchema,
+  outputFormatName: "terra_analysis",
+  buildInstructions: buildTerraInstructions,
+  serializeRequest: serializeTerraRequest,
+  mapOutput: (output) => output,
+};
 
 function normalizeResponseStatus(
   value: unknown,
@@ -267,6 +289,7 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
   private readonly config: TerraConfig;
   private readonly client: TerraResponsesClient;
   private readonly diagnosticLogger: TerraWebDiagnosticLogger;
+  private readonly profile: TerraAdapterProfile;
 
   constructor(
     config: TerraConfig,
@@ -274,9 +297,11 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
       apiKey?: string;
       client?: TerraResponsesClient;
       diagnosticLogger?: TerraWebDiagnosticLogger;
+      profile?: TerraAdapterProfile;
     } = {},
   ) {
     this.config = config;
+    this.profile = options.profile ?? defaultTerraAdapterProfile;
     this.diagnosticLogger = options.diagnosticLogger ??
       (options.client
         ? () => {}
@@ -301,6 +326,14 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
       apiKey,
       maxRetries: 0,
       timeout: config.timeoutMs,
+    });
+  }
+
+  withProfile(profile: TerraAdapterProfile) {
+    return new OpenAITerraAdapter(this.config, {
+      client: this.client,
+      diagnosticLogger: this.diagnosticLogger,
+      profile,
     });
   }
 
@@ -367,10 +400,10 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         : {};
       const response = await this.client.responses.create({
         model: this.config.model,
-        instructions: buildTerraInstructions(
+        instructions: this.profile.buildInstructions(
           input.request.webMode,
         ),
-        input: serializeTerraRequest(
+        input: this.profile.serializeRequest(
           input.request,
           input.context,
         ),
@@ -381,8 +414,8 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         store: false,
         text: {
           format: zodTextFormat(
-            terraModelOutputSchema,
-            "terra_analysis",
+            this.profile.outputSchema,
+            this.profile.outputFormatName,
           ),
         },
         ...webOptions,
@@ -423,7 +456,13 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
         );
       }
 
-      const parsedOutput = parseStructuredOutput(response.output);
+      const parsedOutput = this.profile.mapOutput(
+        parseStructuredOutput(
+          response.output,
+          this.profile.outputSchema,
+        ),
+        input,
+      );
       responseStructure = {
         ...responseStructure,
         outputParsedPresent: true,
@@ -578,4 +617,22 @@ export class OpenAITerraAdapter implements TerraModelAdapter {
       );
     }
   }
+}
+
+let sharedDefaultAdapter: OpenAITerraAdapter | null = null;
+
+export function getDefaultOpenAITerraAdapter(
+  config: TerraConfig,
+  options: {
+    apiKey?: string;
+    profile?: TerraAdapterProfile;
+  } = {},
+) {
+  sharedDefaultAdapter ??= new OpenAITerraAdapter(config, {
+    apiKey: options.apiKey,
+  });
+
+  return options.profile
+    ? sharedDefaultAdapter.withProfile(options.profile)
+    : sharedDefaultAdapter;
 }

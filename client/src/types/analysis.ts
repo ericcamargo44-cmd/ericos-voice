@@ -63,6 +63,21 @@ export type DeepAnalysisToolResult = {
   responseMode?: "failure_only";
 };
 
+export type FitnessCoachMode =
+  | "SESSION_COACHING"
+  | "PLATEAU_ANALYSIS"
+  | "PROGRAM_REVIEW"
+  | "RECOVERY_ANALYSIS"
+  | "PROGRESS_REVIEW";
+
+export type FitnessCoachToolInput = {
+  question: string;
+  mode: FitnessCoachMode;
+  templateName?: string;
+  exerciseName?: string;
+  historyLimit?: number;
+};
+
 export type AnalysisSummary = {
   analysisId: string;
   analysisType: AnalysisType;
