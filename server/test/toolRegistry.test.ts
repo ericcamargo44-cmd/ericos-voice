@@ -22,6 +22,8 @@ const expectedMetadata = {
   get_previous_exercise_performance: "read",
   complete_workout_session: "write",
   cancel_workout_session: "write",
+  parse_workout_import: "read",
+  confirm_workout_import: "write",
   run_deep_analysis: "read",
   get_recent_analyses: "read",
   get_analysis: "read",
@@ -54,7 +56,7 @@ test("registered tools expose stable access metadata", () => {
     assert.equal(definition.access, access);
     assert.equal(
       definition.approvalRequired,
-      false,
+      name === "confirm_workout_import",
     );
     assert.ok(definition.description.length > 0);
   }
@@ -184,5 +186,30 @@ test("normalized fitness schemas stay strict and operation based", () => {
   }).success, false);
   assert.equal(correctSet.inputSchema.safeParse({
     operationId: "registry-fitness-correction-empty",
+  }).success, false);
+});
+
+test("workout import schemas separate preview from explicit confirmation", () => {
+  const parseImport = getRegisteredTool("parse_workout_import");
+  const confirmImport = getRegisteredTool("confirm_workout_import");
+
+  assert.ok(parseImport);
+  assert.ok(confirmImport);
+  assert.equal(parseImport.inputSchema.safeParse({
+    rawNote: "Push\nFixture press\n70x9",
+  }).success, true);
+  assert.equal(parseImport.inputSchema.safeParse({
+    rawNote: "Push\nFixture press\n70x9",
+    model: "not-allowed",
+  }).success, false);
+  assert.equal(confirmImport.inputSchema.safeParse({
+    rawNote: "Push\nFixture press\n70x9",
+    operationId: "fixture-workout-import",
+    confirmUnmatchedExercises: true,
+  }).success, true);
+  assert.equal(confirmImport.inputSchema.safeParse({
+    rawNote: "Push\nFixture press\n70x9",
+    operationId: "fixture-workout-import",
+    preview: { arbitrary: "client data" },
   }).success, false);
 });

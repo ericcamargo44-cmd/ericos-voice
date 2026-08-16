@@ -41,9 +41,16 @@ import type {
   AnalysisSummary,
   AnalysisWebMode,
 } from "./types/analysis";
+import type {
+  WorkoutImportConfirmation,
+  WorkoutImportPreview,
+} from "./lib/workoutImport";
 
 const AnalysisPanel = lazy(
   () => import("./components/AnalysisPanel"),
+);
+const WorkoutImportPanel = lazy(
+  () => import("./components/WorkoutImportPanel"),
 );
 const HANDS_FREE_STORAGE_KEY =
   "ericos:hands-free-armed";
@@ -2116,6 +2123,28 @@ External actions are not enabled yet.
             onRefreshHistory={() => {
               void loadAnalysisHistory();
             }}
+          />
+        </Suspense>
+        <Suspense
+          fallback={
+            <section className="analysis-panel-fallback" aria-live="polite">
+              Loading workout import…
+            </section>
+          }
+        >
+          <WorkoutImportPanel
+            onParse={async (input) => {
+              const result = await callTool<{
+                ok: true;
+                preview: WorkoutImportPreview;
+              }>("parse_workout_import", input);
+
+              return result.preview;
+            }}
+            onConfirm={(input) => callTool<WorkoutImportConfirmation>(
+              "confirm_workout_import",
+              input,
+            )}
           />
         </Suspense>
 <section className="workout-dashboard">

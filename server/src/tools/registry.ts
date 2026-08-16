@@ -13,6 +13,9 @@ import {
 import {
   createFitnessToolDefinitions,
 } from "./fitnessTools.js";
+import {
+  createWorkoutImportToolDefinitions,
+} from "./workoutImportTools.js";
 
 export type ToolAccess = "read" | "write";
 
@@ -331,6 +334,7 @@ const toolRegistry: Record<string, ToolDefinition> = {
     },
   },
   ...createFitnessToolDefinitions(),
+  ...createWorkoutImportToolDefinitions(),
   ...createAnalysisToolDefinitions(),
 };
 

@@ -171,6 +171,98 @@ audit projections retain only bounded operational metadata such as action,
 status, counts, and duplicate state; they exclude operation IDs, free-form
 notes, set metrics, internal IDs, and workout history.
 
+## Workout scratchpad import
+
+Child 3 adds a local paste-and-preview bridge for workout notes captured at
+the gym. It is a deterministic importer, not an AI parser or coach: parsing
+does not call Realtime, Terra, the Responses API, web search, or any external
+service. Notes are limited to 16 KiB, 500 lines, 100 exercises, and 300 sets.
+
+The V1 workflow is deliberately two-step:
+
+1. `parse_workout_import` validates and parses the note into a preview. This
+   is read-only: it creates no session, catalog identity, alias, exercise, or
+   set.
+2. `confirm_workout_import` requires an explicit client confirmation, reparses
+   the original note on the server, validates it again, and atomically creates
+   one completed normalized workout.
+
+The server does not trust an editable client preview as persistence input.
+To correct or exclude a mistaken line, edit the source scratchpad and parse it
+again. Confirmation is blocked while required performance remains ambiguous.
+An operation ID reserves the whole confirmed import; deterministic child
+operation IDs make duplicate and concurrent confirmation delivery idempotent.
+
+V1 supports only a new completed retrospective import. If a normalized workout
+is already `in_progress`, confirmation returns an explicit conflict rather than
+merging or ending either workout. Appending a scratchpad to the current active
+workout is deferred until that mode can have equally clear review semantics.
+
+### Supported shorthand
+
+Supported session headings include Push, Pull, Legs, Upper, Lower, Full Body,
+Basketball, Cardio, Recovery, Mobility, Mixed, and Other. Full Body maps to the
+existing `mixed` taxonomy while retaining “Full Body” as the session name.
+Clearly structured session scales are accepted: `readiness 7`, `energy 8`,
+`energy after 6`, `soreness 3`, `pain 2`, and `sleep 7`. Text such as “slept
+badly” is not converted into a numeric score.
+
+Exercise headings inherit subsequent set lines. Existing canonical names and
+aliases are resolved for preview without mutation. Unmatched headings are
+shown explicitly and require a separate checkbox confirmation before the
+existing safe repository path may create the canonical identity. No fuzzy
+exercise matching is performed.
+
+Supported individual set forms include:
+
+- `70x9`, `70 x 9`, `70x9 @8`, `70x9 @RPE8`, and `70x9 rpe 8`;
+- `70x9 rir 2`;
+- `warmup 40x10` or `w 40x10`;
+- `BW x 10` or `bodyweight x 10`;
+- `60 sec` or `45s`; and
+- `1 mi` or `400 m`.
+
+Set markers are `warmup`/`w`, `working`, `backoff`, `drop`, `failure`, and
+`timed`. An unmarked lifting set is `working`; the importer does not infer
+sophisticated set types. Explicit `lb` or `kg` wins. Otherwise a weighted set
+uses the validated `FITNESS_DEFAULT_WEIGHT_UNIT` and the preview always shows
+the resolved unit. No unit conversion occurs.
+
+Approximation and alternatives are not converted into fake precision. Lines
+such as `around 8 reps`, `70 or 75 x 8`, `70x?`, or `3 sets around 10` remain
+unresolved and block confirmation. Free-form observations such as “bench felt
+hard” are warnings, not invented RPE. The importer never falls back to the
+legacy aggregate workout table; vague notes can instead be handled separately
+through the explicit legacy retrospective workflow.
+
+### Recommended gym note format
+
+```text
+Push
+readiness 7
+
+Incline DB
+w 40x10
+70x9 @8
+70x8 @9
+70x7 @9.5
+
+Cable Fly
+25x12
+25x11
+25x10
+
+pain 2
+```
+
+The dedicated client panel shows the performed timestamp, session scales,
+canonical/alias matches, unmatched exercises, resolved units, set order and
+type, warnings, and unresolved lines before the confirmation control becomes
+available. General tool-run auditing stores only bounded counts and flags, not
+the raw scratchpad, operation ID, exercise names, or complete workout details.
+Direct phone or Watch capture can eventually replace the scratchpad without
+changing this normalized persistence boundary.
+
 ## Context Assembler
 
 The workouts provider merges bounded legacy and normalized histories in
