@@ -494,6 +494,27 @@ export const workoutSessions = sqliteTable(
   ],
 );
 
+export const workoutRecoveryOperations = sqliteTable(
+  "workout_recovery_operations",
+  {
+    operationId: text("operation_id").primaryKey(),
+    workoutSessionId: text("workout_session_id")
+      .notNull()
+      .references(() => workoutSessions.id, {
+        onDelete: "restrict",
+      }),
+    requestHash: text("request_hash").notNull(),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    index("workout_recovery_operations_session_id_idx").on(
+      table.workoutSessionId,
+    ),
+  ],
+);
+
 export const workoutSessionExercises = sqliteTable(
   "workout_session_exercises",
   {

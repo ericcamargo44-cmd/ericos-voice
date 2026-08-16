@@ -36,6 +36,9 @@ const expectedMetadata = {
   evaluate_template_progression: "read",
   evaluate_workout_template_progression: "read",
   apply_template_progression: "write",
+  update_workout_recovery_checkin: "write",
+  evaluate_workout_readiness: "read",
+  evaluate_recovery_aware_progression: "read",
   parse_workout_import: "read",
   confirm_workout_import: "write",
   run_deep_analysis: "read",
@@ -321,5 +324,44 @@ test("progression schemas separate read-only evaluation from explicit apply", ()
     expectedRecommendation: {
       decision: "HOLD",
     },
+  }).success, false);
+});
+
+test("recovery schemas require explicit bounded signals and keep reads local", () => {
+  const update = getRegisteredTool("update_workout_recovery_checkin");
+  const evaluate = getRegisteredTool("evaluate_workout_readiness");
+  const overlay = getRegisteredTool("evaluate_recovery_aware_progression");
+
+  assert.ok(update);
+  assert.ok(evaluate);
+  assert.ok(overlay);
+  assert.equal(update.inputSchema.safeParse({
+    operationId: "registry-recovery-update",
+    readiness: 7,
+    energyBefore: 6,
+    sleepQuality: 5,
+    sorenessLevel: 3,
+    painLevel: 0,
+  }).success, true);
+  assert.equal(update.inputSchema.safeParse({
+    operationId: "registry-recovery-empty",
+  }).success, false);
+  assert.equal(update.inputSchema.safeParse({
+    operationId: "registry-recovery-unknown",
+    readiness: 7,
+    diagnosis: "not-allowed",
+  }).success, false);
+  assert.equal(evaluate.inputSchema.safeParse({}).success, true);
+  assert.equal(evaluate.inputSchema.safeParse({
+    operationId: "reads-have-no-operation-id",
+  }).success, false);
+  assert.equal(overlay.inputSchema.safeParse({
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+  }).success, true);
+  assert.equal(overlay.inputSchema.safeParse({
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    recoveryScore: 73.4,
   }).success, false);
 });

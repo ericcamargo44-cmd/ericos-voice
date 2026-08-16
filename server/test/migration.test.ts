@@ -131,6 +131,7 @@ test("the baseline migration creates a fresh complete schema", () => {
         "workout_templates",
         "workout_template_exercises",
         "workout_template_operations",
+        "workout_recovery_operations",
         "__drizzle_migrations",
       ]) {
         assert.ok(tables.includes(table), `${table} must exist`);
@@ -435,8 +436,8 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
       .get() as { count: number };
 
     assert.deepEqual(secondSchema, firstSchema);
-    assert.equal(firstMigrationCount.count, 4);
-    assert.equal(secondMigrationCount.count, 4);
+    assert.equal(firstMigrationCount.count, 5);
+    assert.equal(secondMigrationCount.count, 5);
 
     temporary.inspect((database) => {
       for (const [table, expectedCount] of [
@@ -571,7 +572,7 @@ test("the Child 4 migration preserves a populated Phase 2 database", () => {
       (temporary.database.$client.prepare(
         "SELECT COUNT(*) AS count FROM __drizzle_migrations",
       ).get() as { count: number }).count,
-      4,
+      5,
     );
 
     for (const [table, expectedCount] of Object.entries(preservedCounts)) {
@@ -629,6 +630,9 @@ test("the Child 5 migration preserves a populated Child 4 database", () => {
   const partialMigrations = mkdtempSync(
     join(tmpdir(), "ericos-child4-migrations-"),
   );
+  const throughChild5Migrations = mkdtempSync(
+    join(tmpdir(), "ericos-child5-migrations-"),
+  );
 
   try {
     for (const folder of [
@@ -639,6 +643,18 @@ test("the Child 5 migration preserves a populated Child 4 database", () => {
       cpSync(
         join(migrationsFolder, folder),
         join(partialMigrations, folder),
+        { recursive: true },
+      );
+    }
+    for (const folder of [
+      "20260808031638_damp_molly_hayes",
+      "20260811225748_rainy_queen_noir",
+      "20260816182435_workout_templates",
+      "20260816191520_workout_progression_policy",
+    ]) {
+      cpSync(
+        join(migrationsFolder, folder),
+        join(throughChild5Migrations, folder),
         { recursive: true },
       );
     }
@@ -769,12 +785,12 @@ test("the Child 5 migration preserves a populated Child 4 database", () => {
       WHERE id = 'fixture-child4-template-exercise'
     `).get() as { plannedTarget: string };
 
-    migrateDatabase(temporary.database);
+    migrateDatabase(temporary.database, throughChild5Migrations);
     const firstSchema = getSchemaSignature(temporary.database.$client);
     const firstHash = temporary.database.$client.prepare(`
       SELECT hash FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1
     `).get() as { hash: string };
-    migrateDatabase(temporary.database);
+    migrateDatabase(temporary.database, throughChild5Migrations);
     const secondSchema = getSchemaSignature(temporary.database.$client);
 
     assert.deepEqual(secondSchema, firstSchema);
@@ -817,5 +833,246 @@ test("the Child 5 migration preserves a populated Child 4 database", () => {
   } finally {
     temporary.close();
     rmSync(partialMigrations, { recursive: true, force: true });
+    rmSync(throughChild5Migrations, { recursive: true, force: true });
+  }
+});
+
+test("the Child 6 migration preserves a populated Child 5 database", () => {
+  const temporary = createTemporaryAnalysisDatabase({
+    currentSchema: true,
+    migrate: false,
+  });
+  const throughChild5Migrations = mkdtempSync(
+    join(tmpdir(), "ericos-populated-child5-migrations-"),
+  );
+
+  try {
+    for (const folder of [
+      "20260808031638_damp_molly_hayes",
+      "20260811225748_rainy_queen_noir",
+      "20260816182435_workout_templates",
+      "20260816191520_workout_progression_policy",
+    ]) {
+      cpSync(
+        join(migrationsFolder, folder),
+        join(throughChild5Migrations, folder),
+        { recursive: true },
+      );
+    }
+
+    migrateDatabase(temporary.database, throughChild5Migrations);
+    temporary.database.$client.exec(`
+      INSERT INTO analysis_runs (
+        id, operation_id, request, analysis_type, domains_json,
+        web_mode, status, used_web, started_at, created_at, updated_at
+      ) VALUES (
+        'fixture-child5-analysis', 'fixture-child5-analysis-operation',
+        'Deterministic Child 5 migration fixture.', 'analysis',
+        '["workouts"]', 'off', 'succeeded', 0,
+        1786906800000, 1786906800000, 1786906800000
+      );
+
+      INSERT INTO analysis_sources (
+        id, analysis_run_id, title, url, domain, created_at
+      ) VALUES (
+        'fixture-child5-source', 'fixture-child5-analysis',
+        'Deterministic Child 5 source', 'https://example.com/child5',
+        'example.com', 1786906800000
+      );
+
+      INSERT INTO exercise_catalog (
+        id, canonical_name, normalized_name, category,
+        muscle_groups_json, equipment, created_at, updated_at
+      ) VALUES (
+        'fixture-child5-exercise', 'Fixture Child 5 Press',
+        'fixture child 5 press', 'strength', '[]', 'machine',
+        1786906800000, 1786906800000
+      );
+
+      INSERT INTO exercise_aliases (
+        id, exercise_id, alias, normalized_alias, created_at
+      ) VALUES (
+        'fixture-child5-alias', 'fixture-child5-exercise',
+        'Child 5 Press Alias', 'child 5 press alias', 1786906800000
+      );
+
+      INSERT INTO workout_templates (
+        id, name, normalized_name, workout_type, status,
+        created_at, updated_at
+      ) VALUES (
+        'fixture-child5-template', 'Fixture Child 5 Push',
+        'fixture child 5 push', 'push', 'active',
+        1786906800000, 1786906800000
+      );
+
+      INSERT INTO workout_template_exercises (
+        id, template_id, exercise_id, exercise_order,
+        planned_target_json, progression_policy_json,
+        created_at, updated_at
+      ) VALUES (
+        'fixture-child5-template-exercise', 'fixture-child5-template',
+        'fixture-child5-exercise', 1,
+        '{"setType":"working","sets":3,"repsMin":8,"repsMax":10,"weight":70,"weightUnit":"lb"}',
+        '{"strategy":"double_progression","loadIncrement":5}',
+        1786906800000, 1786906800000
+      );
+
+      INSERT INTO workout_template_operations (
+        operation_id, operation_type, request_hash, template_id, created_at
+      ) VALUES (
+        'fixture-child5-template-operation', 'set_progression_policy',
+        'fixture-child5-request-hash', 'fixture-child5-template',
+        1786906800000
+      );
+
+      INSERT INTO workout_sessions (
+        id, operation_id, source_template_id, performed_at,
+        workout_type, session_name, status, readiness, energy_before,
+        energy_after, soreness_level, pain_level, sleep_quality,
+        soreness_notes, pain_notes, recovery_notes, source,
+        completed_at, created_at, updated_at
+      ) VALUES (
+        'fixture-child5-session', 'fixture-child5-session-operation',
+        'fixture-child5-template', 1786906800000, 'push',
+        'Fixture Child 5 Push', 'completed', 7, 6, 8, 3, 1, 5,
+        'Fixture soreness note', 'Fixture pain note',
+        'Fixture recovery note', 'test', 1786906800000,
+        1786906800000, 1786906800000
+      );
+
+      INSERT INTO workout_session_exercises (
+        id, operation_id, workout_session_id, exercise_id,
+        display_name, exercise_order, planned_target_json,
+        created_at, updated_at
+      ) VALUES (
+        'fixture-child5-session-exercise',
+        'fixture-child5-session-exercise-operation',
+        'fixture-child5-session', 'fixture-child5-exercise',
+        'Fixture Child 5 Press', 1,
+        '{"setType":"working","sets":3,"repsMin":8,"repsMax":10,"weight":70,"weightUnit":"lb"}',
+        1786906800000, 1786906800000
+      );
+
+      INSERT INTO workout_sets (
+        id, operation_id, workout_exercise_id, set_order,
+        set_type, status, reps, weight, weight_unit,
+        performed_at, created_at, updated_at
+      ) VALUES (
+        'fixture-child5-set', 'fixture-child5-set-operation',
+        'fixture-child5-session-exercise', 1, 'working',
+        'completed', 10, 70, 'lb', 1786906800000,
+        1786906800000, 1786906800000
+      );
+    `);
+    const preservedTables = [
+      "workouts",
+      "projects",
+      "tool_runs",
+      "analysis_runs",
+      "analysis_sources",
+      "exercise_catalog",
+      "exercise_aliases",
+      "workout_sessions",
+      "workout_session_exercises",
+      "workout_sets",
+      "workout_templates",
+      "workout_template_exercises",
+      "workout_template_operations",
+    ];
+    const preservedCounts = Object.fromEntries(
+      preservedTables.map((table) => [
+        table,
+        (temporary.database.$client.prepare(
+          `SELECT COUNT(*) AS count FROM ${table}`,
+        ).get() as { count: number }).count,
+      ]),
+    );
+    const preservedRows = Object.fromEntries(
+      preservedTables.map((table) => [
+        table,
+        temporary.database.$client.prepare(
+          `SELECT * FROM ${table} ORDER BY rowid`,
+        ).all(),
+      ]),
+    );
+    const recoveryBefore = temporary.database.$client.prepare(`
+      SELECT readiness, energy_before, energy_after, soreness_level,
+             pain_level, sleep_quality, soreness_notes, pain_notes,
+             recovery_notes
+      FROM workout_sessions
+      WHERE id = 'fixture-child5-session'
+    `).get();
+    const targetBefore = temporary.database.$client.prepare(`
+      SELECT planned_target_json, progression_policy_json
+      FROM workout_template_exercises
+      WHERE id = 'fixture-child5-template-exercise'
+    `).get();
+
+    migrateDatabase(temporary.database);
+    const firstSchema = getSchemaSignature(temporary.database.$client);
+    migrateDatabase(temporary.database);
+    const secondSchema = getSchemaSignature(temporary.database.$client);
+
+    assert.deepEqual(secondSchema, firstSchema);
+    assert.equal(
+      (temporary.database.$client.prepare(
+        "SELECT COUNT(*) AS count FROM __drizzle_migrations",
+      ).get() as { count: number }).count,
+      5,
+    );
+    assert.equal(
+      (temporary.database.$client.prepare(`
+        SELECT COUNT(*) AS count
+        FROM __drizzle_migrations
+        WHERE name = '20260816200203_workout_recovery_operations'
+      `).get() as { count: number }).count,
+      1,
+    );
+
+    for (const [table, expectedCount] of Object.entries(preservedCounts)) {
+      const count = temporary.database.$client.prepare(
+        `SELECT COUNT(*) AS count FROM ${table}`,
+      ).get() as { count: number };
+
+      assert.equal(count.count, expectedCount, table);
+      assert.deepEqual(
+        temporary.database.$client.prepare(
+          `SELECT * FROM ${table} ORDER BY rowid`,
+        ).all(),
+        preservedRows[table],
+        `${table} values must remain unchanged`,
+      );
+    }
+
+    assert.ok(getTableNames(temporary.database.$client)
+      .includes("workout_recovery_operations"));
+    assert.equal(
+      (temporary.database.$client.prepare(`
+        SELECT COUNT(*) AS count FROM workout_recovery_operations
+      `).get() as { count: number }).count,
+      0,
+    );
+    assert.deepEqual(
+      temporary.database.$client.prepare(`
+        SELECT readiness, energy_before, energy_after, soreness_level,
+               pain_level, sleep_quality, soreness_notes, pain_notes,
+               recovery_notes
+        FROM workout_sessions
+        WHERE id = 'fixture-child5-session'
+      `).get(),
+      recoveryBefore,
+    );
+    assert.deepEqual(
+      temporary.database.$client.prepare(`
+        SELECT planned_target_json, progression_policy_json
+        FROM workout_template_exercises
+        WHERE id = 'fixture-child5-template-exercise'
+      `).get(),
+      targetBefore,
+    );
+    assertDatabaseHealthy(temporary.database.$client);
+  } finally {
+    temporary.close();
+    rmSync(throughChild5Migrations, { recursive: true, force: true });
   }
 });

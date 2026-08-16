@@ -2,10 +2,11 @@
 
 ## Scope
 
-Phase 2 Children 1 through 5 add normalized fitness data, deterministic
+Phase 2 Children 1 through 6 add normalized fitness data, deterministic
 local voice-logging and template tools, and narrow weighted double-progression
-recommendations. They do not generate programs, make recovery-aware training
-decisions, redesign the workout UI, or invoke Terra for routine fitness work.
+recommendations with a current-session recovery/readiness overlay. They do not
+generate programs, diagnose health conditions, redesign the workout UI, or
+invoke Terra for routine fitness work.
 
 ## Legacy representation
 
@@ -445,10 +446,112 @@ or workout evidence. Routine evaluation and application never invoke Terra,
 Realtime model parsing, web research, or another external service. Context
 Assembler input is unchanged.
 
-Still deferred are automatic decreases, deloads, fatigue or readiness-aware
-progression, sleep/soreness/pain programming, volume manipulation,
+Still deferred are automatic decreases, deloads, fatigue/readiness-driven
+target changes, sleep/soreness/pain programming, volume manipulation,
 substitutions, program/week scheduling, mesocycles, Terra fitness prompting,
 web fitness research, charts, and mobile or Watch capture.
+
+## Current-session recovery and readiness overlay
+
+Child 6 adds a separate deterministic recovery layer above Child 5. The layers
+remain explicit:
+
+1. performance/progression decides what completed matching work mechanically
+   justifies;
+2. recovery/readiness evaluates only the active workout's explicit check-in;
+3. higher-level coaching and longitudinal interpretation remain future work.
+
+Recovery never changes the progression engine's result or template. The
+combined read returns the complete performance decision, the complete recovery
+decision, and a transparent combined state.
+
+### Signals and policy
+
+The active normalized `workout_sessions` row already stores all V1 signals:
+
+- `readiness` and `energy_before`: 1–10;
+- `sleep_quality`: 1–10;
+- `soreness_level` and `pain_level`: 0–10; and
+- bounded soreness, pain, and recovery notes.
+
+Only explicit numeric values drive the evaluator. A statement such as “I
+barely slept” is not converted into a score. Notes are preserved when supplied
+but do not determine severity. Missing values remain null and are never treated
+as zero, five, or ten.
+
+The V1 policy is a strict, validated local constant rather than a model or
+persisted coaching rule. `readiness` and `painLevel` are required. Energy,
+sleep, and soreness are optional but affect the result when explicitly present.
+The thresholds are:
+
+| Signal | Proceed range | Caution range | Review range |
+| --- | --- | --- | --- |
+| readiness | 6–10 | 3–5 | 1–2 |
+| energy before, if present | 6–10 | 3–5 | 1–2 |
+| sleep quality, if present | 6–10 | 3–5 | 1–2 |
+| soreness, if present | 0–4 | 5–7 | 8–10 |
+| pain | 0–2 | 3–4 | 5–10 |
+
+Pain is evaluated independently and is never averaged into a reassuring
+composite. For example, readiness 9, energy 9, sleep 9, and pain 7 returns
+`REVIEW_REQUIRED` with `HIGH_PAIN`. The system does not call this an injury,
+declare exercise safe, or provide medical clearance.
+
+### Decisions and freshness
+
+The recovery decisions are:
+
+- `PROCEED` when required signals exist and every supplied value is within its
+  normal range;
+- `CAUTION` when one or more supplied values are moderately outside normal and
+  none crosses a review threshold;
+- `REVIEW_REQUIRED` when any supplied value crosses its review threshold,
+  including pain independently; and
+- `INSUFFICIENT_DATA` when required values are missing and no reported signal
+  already requires review.
+
+Reason codes name each contributing signal; no weighted or opaque recovery
+score is produced. Recovery is session-fresh: only the current `in_progress`
+workout is today's state. Completed and cancelled sessions remain historical
+and are never silently reused. With no active workout, the read returns
+`NO_ACTIVE_WORKOUT`.
+
+`update_workout_recovery_checkin` writes only explicitly supplied active-session
+fields. Its dedicated operation ledger stores an operation ID, request hash,
+session reference, and timestamp—but no recovery values or notes—so duplicate
+Realtime delivery updates once and conflicting reuse is rejected. The additive
+Child 6 migration creates only this ledger and index; it does not add a second
+health store or alter existing session recovery columns. It is generated for
+review and is not applied to the private production database in Child 6.
+
+### Progression overlay
+
+`evaluate_recovery_aware_progression` is read-only. Examples:
+
+- performance `INCREASE → 75`, recovery `PROCEED` →
+  `PROGRESSION_AVAILABLE`;
+- performance `INCREASE → 75`, recovery `CAUTION` →
+  `PROGRESSION_AVAILABLE_BUT_CAUTION`; and
+- performance `INCREASE → 75`, recovery `REVIEW_REQUIRED` due to pain →
+  `RECOVERY_REVIEW_REQUIRED`, with recovery-aware apply guidance blocked.
+
+`HOLD`, performance `REVIEW_REQUIRED`, awaiting-at-current-target, missing
+history, unconfigured progression, and unsupported-target decisions cannot be
+upgraded by good recovery. Child 5's explicit `apply_template_progression`
+operation is unchanged. Luna uses the overlay before a recovery-aware request
+and does not normally apply when recovery requires review or lacks a current
+check-in. Manual template edits remain separate and available.
+
+Generic audits retain only action/status codes, updated-field names/counts,
+decision/reason counts, and duplicate/change flags. They exclude recovery
+values, notes, history, operation IDs, internal IDs, and transcripts. The
+Context Assembler is unchanged; its existing bounded completed-workout
+projection continues to carry historical numeric recovery fields for future
+deliberate analysis design.
+
+Still deferred are medical interpretation, automatic deloads or load decreases,
+weekly volume changes, exercise substitutions, longitudinal recovery analytics,
+Terra Fitness Coach prompting, web research, charts, and mobile/Watch work.
 
 ## Context Assembler
 

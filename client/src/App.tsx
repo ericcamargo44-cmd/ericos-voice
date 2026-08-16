@@ -40,6 +40,9 @@ import {
   createProgressionRealtimeTools,
 } from "./lib/progressionRealtimeTools";
 import {
+  createRecoveryRealtimeTools,
+} from "./lib/recoveryRealtimeTools";
+import {
   createTemplateRealtimeTools,
 } from "./lib/templateRealtimeTools";
 import type {
@@ -1654,6 +1657,27 @@ setActiveSkill("Workout Coach");
       });
 
       const {
+        updateWorkoutRecoveryCheckinTool,
+        evaluateWorkoutReadinessTool,
+        evaluateRecoveryAwareProgressionTool,
+      } = createRecoveryRealtimeTools({
+        callTool: (toolName, input) => callTool(toolName, input),
+        getOperationId: (action, input) => {
+          const logicalRequestId =
+            lastRoutedUserMessageRef.current ??
+            `fallback:${action}:${JSON.stringify(input)}`;
+
+          return fitnessOperationIdsRef.current.getOrCreate(
+            logicalRequestId,
+            action,
+            input,
+          );
+        },
+        recordActivity: resetIdleTimer,
+        activateWorkout: () => setActiveSkill("Workout Coach"),
+      });
+
+      const {
         runDeepAnalysisTool,
         getRecentAnalysesTool,
         getAnalysisTool,
@@ -1734,6 +1758,8 @@ ROUTING RULES
 - Simple progression questions such as "Should I move incline up?" or "Did I earn 75s?" call evaluate_template_progression. "How did I progress on Push A?" calls evaluate_workout_template_progression. These are deterministic local reads and never use Terra.
 - A progression rule must be explicit. "Add 5 pounds once I hit all three sets of 10" calls set_template_progression_policy with strategy double_progression and loadIncrement 5. Never infer an increment from the exercise or equipment.
 - Progression evaluation never changes a template. Call apply_template_progression only after Eric explicitly asks to apply the exact INCREASE recommendation returned by the evaluation tool. Never automatically decrease a load.
+- Explicit numeric recovery check-ins on the active workout use update_workout_recovery_checkin. Never convert prose such as "I barely slept" into a numeric value. "How recovered am I for this workout?" calls evaluate_workout_readiness locally.
+- "Should I still go to 75 today?" calls evaluate_recovery_aware_progression so performance and current-session recovery remain separate. A recovery REVIEW_REQUIRED or missing active check-in blocks normal recovery-aware application; it never rewrites the underlying progression result or template.
 - Use save_workout_checkin only for explicit one-shot retrospective legacy check-ins, not for a new or active normalized workout.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
@@ -1748,7 +1774,8 @@ DEEP ANALYSIS
 - For analysis of workouts, projects, daily context, or other saved personal history, use webMode=off. This is the default Terra mode.
 - Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
 - Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" may use Terra; "What did I hit last time?" uses get_previous_exercise_performance.
-- A narrow double-progression decision stays local. Broad plateau diagnosis, recovery/readiness questions, deload decisions, or "why has this stalled for a month?" remain deep-analysis questions and must not be answered by the deterministic progression tools.
+- Narrow double-progression and current-session numeric recovery decisions stay local. Broad plateau diagnosis, multi-week exhaustion analysis, deload decisions, or "why has this stalled for a month?" remain deep-analysis questions and must not be answered by deterministic fitness tools.
+- Medical or injury-diagnosis questions such as "what is wrong with my shoulder?" are outside deterministic recovery logic. Never diagnose, claim safety, or claim medical clearance from the recovery tools.
 - Do not call Terra for timeless explanations or casual conversation.
 - Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
 - Use webMode=auto only when current external information may materially help and there is a concrete reason not to use required. Never make auto the default.
@@ -1778,6 +1805,9 @@ WORKOUT CHECK-INS
 - "That was RPE 8," "make that 7 reps," and similar follow-ups call correct_workout_set for the latest applicable set. Use setOrder only when Eric identifies a specific set.
 - "Skip that set" calls skip_workout_set and must not invent zero reps or other metrics.
 - "Finish the workout" calls complete_workout_session. "Cancel the workout" calls cancel_workout_session. Never cancel merely because Realtime disconnects.
+- "Readiness 6," "sleep was 4," "energy is 7," "soreness is 3," or "pain is 0" updates only those explicit active-workout recovery fields. Notes may be preserved but never determine numeric severity.
+- Recovery decisions use only the active workout. Never reuse a completed or cancelled workout's check-in as today's state.
+- PROCEED means the configured local thresholds are normal, not that exercise is medically safe. CAUTION preserves the plan while naming moderate reasons. REVIEW_REQUIRED blocks normal recovery-aware progression application and makes no diagnosis.
 - Keep confirmations short: "70 for 9 logged," "RPE 8," or "Workout finished."
 - If a normalized fitness result has ok=false, explain its provided state/code concisely and do not improvise a successful write.
 - Preserve every exercise, duration, basketball duration, energy rating, soreness note, and pain detail Eric actually states.
@@ -1830,6 +1860,9 @@ External actions are not enabled yet.
           evaluateTemplateProgressionTool,
           evaluateWorkoutTemplateProgressionTool,
           applyTemplateProgressionTool,
+          updateWorkoutRecoveryCheckinTool,
+          evaluateWorkoutReadinessTool,
+          evaluateRecoveryAwareProgressionTool,
           saveWorkoutTool,
           getRecentWorkoutsTool,
           createProjectTool,
