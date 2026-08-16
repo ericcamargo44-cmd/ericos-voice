@@ -2,10 +2,10 @@
 
 ## Scope
 
-Phase 2 Children 1 and 2 add normalized fitness data and deterministic
-local voice-logging tools for future coaching. They do not generate
-workouts, recommend progression, redesign the workout UI, or invoke
-Terra for routine workout logging and retrieval.
+Phase 2 Children 1 through 5 add normalized fitness data, deterministic
+local voice-logging and template tools, and narrow weighted double-progression
+recommendations. They do not generate programs, make recovery-aware training
+decisions, redesign the workout UI, or invoke Terra for routine fitness work.
 
 ## Legacy representation
 
@@ -72,10 +72,10 @@ The planned target can describe set count, rep range, weight/unit,
 target RPE/RIR, and a short note. It is stored separately from performed
 sets and is never overwritten by later planning changes.
 
-Program, week, and template tables are deferred. Their identities and
-lifecycle are not established yet, and nullable unverified foreign keys
-would add ambiguity. They can be introduced additively when the planning
-child defines those contracts.
+Program and week entities remain deferred. Child 4 introduced reusable
+template tables additively, while each started session keeps its own immutable
+planned-target snapshots rather than pointing historical performance at a
+mutable current plan.
 
 ### Individual performed sets
 
@@ -354,9 +354,101 @@ The bounded workouts Context Assembler therefore includes the session's
 planned snapshot and performed data without injecting full reusable template
 definitions or exposing internal IDs, operation IDs, or raw transcripts.
 
-Still deferred are progression scoring, next-load decisions, automatic target
-changes, deloads, substitutions, program/week scheduling, mesocycles, coaching
-prompts, web research, charts, and mobile or Watch capture.
+## Deterministic weighted double progression
+
+Child 5 adds one narrow local progression strategy without turning EricOS into
+a general programming engine. A reusable template exercise may own a nullable,
+strict `progressionPolicy`:
+
+```json
+{
+  "strategy": "double_progression",
+  "loadIncrement": 5
+}
+```
+
+The increment is explicit, positive, bounded, and uses the planned target's
+existing weight unit. EricOS does not infer an increment from an exercise name,
+equipment, plates, or an lb/kg conversion. Existing template exercises remain
+unconfigured after migration because `progression_policy_json` is nullable.
+Unknown policy fields, prose instructions, formulas, percentages, and model
+configuration are rejected. The additive nullable-column migration is generated
+for review but is not applied to the private production database in Child 5.
+
+Progression history joins by stable identities only:
+
+- `workout_sessions.source_template_id` identifies the reusable template
+  lineage across template renames;
+- `workout_session_exercises.exercise_id` identifies the catalog exercise;
+- the session exercise's `plannedTarget` remains the historical plan snapshot;
+  and
+- `workout_sets` remain the performed outcome.
+
+Session names and exercise display strings never establish lineage. Ad-hoc and
+scratchpad-import sessions have null template provenance and do not qualify.
+Only completed sessions qualify; in-progress and cancelled sessions are
+excluded. Reads inspect at most ten recent completed same-lineage sessions.
+
+The latest eligible session must have snapshotted the current template target's
+set count, rep range, weight, weight unit, and target set type. Old attempts do
+not repeatedly advance a changed target. After applying 70 → 75, an old 70 lb
+performance therefore produces `AWAITING_ATTEMPT_AT_CURRENT_TARGET` until a
+completed 75 lb attempt exists. Manual changes to weight, rep range, or set
+count use the same matching rule.
+
+Weighted V1 evaluation requires exactly the configured number of completed
+target-type sets. Warmups are ignored for a working-set target. Every target
+set must contain reps at the planned weight and unit. Missing, skipped, extra,
+under-floor, mixed-load, or mixed-unit sets require review; favorable sets are
+never cherry-picked. RPE and RIR may appear as bounded supporting evidence but
+are not required and do not create an effort-based rule.
+
+The deterministic states are:
+
+- `INCREASE` — every required target set reached `repsMax`; propose current
+  weight plus the explicit increment in the same unit;
+- `HOLD` — every target set reached at least `repsMin`, but not all reached the
+  ceiling;
+- `REVIEW_REQUIRED` — the attempt cannot be compared cleanly or a set fell
+  below the rep floor;
+- `AWAITING_ATTEMPT_AT_CURRENT_TARGET` — same-lineage history exists, but none
+  matches the current target;
+- `INSUFFICIENT_HISTORY` — no completed same-lineage attempt exists;
+- `PROGRESSION_NOT_CONFIGURED` — the exercise has no explicit policy; and
+- `UNSUPPORTED_TARGET` — the target is not an explicit weighted rep-range
+  target. Timed, distance, bodyweight-only, warmup, and unclear carry targets
+  remain preserved but receive no invented progression rule.
+
+Examples:
+
+- `3 × 8–10 @ 70`, followed by `10 / 10 / 10` → `INCREASE` to 75.
+- `3 × 8–10 @ 70`, followed by `10 / 9 / 8` → `HOLD` at 70.
+- `3 × 8–10 @ 70`, followed by `8 / 7 / 6` → `REVIEW_REQUIRED`.
+- After 70 → 75 with no completed 75 attempt →
+  `AWAITING_ATTEMPT_AT_CURRENT_TARGET`.
+
+Evaluation is always read-only. `apply_template_progression` is a separate,
+explicit local write and currently accepts only a valid `INCREASE`
+recommendation. Inside one immediate transaction it re-evaluates the active
+template, exercise, current target, policy, and latest bounded performance. If
+the visible recommendation changed, application returns `PROGRESSION_STALE`.
+The existing template-operation ID and request hash make duplicate delivery a
+single update and reject conflicting reuse. Applying progression changes only
+the reusable current target; historical sessions remain unchanged and future
+template starts receive the new snapshot.
+
+The local tool surface contains policy configuration, single-exercise
+evaluation, bounded whole-template evaluation, and explicit application.
+Generic audits store only action, decision, success, duplicate/change flags,
+and bounded counts—not template/exercise names, notes, operation IDs, hashes,
+or workout evidence. Routine evaluation and application never invoke Terra,
+Realtime model parsing, web research, or another external service. Context
+Assembler input is unchanged.
+
+Still deferred are automatic decreases, deloads, fatigue or readiness-aware
+progression, sleep/soreness/pain programming, volume manipulation,
+substitutions, program/week scheduling, mesocycles, Terra fitness prompting,
+web fitness research, charts, and mobile or Watch capture.
 
 ## Context Assembler
 
@@ -376,7 +468,7 @@ the reviewed migration.
 
 ## Migration and recovery
 
-The generated Phase 2 migration creates only:
+The generated Phase 2 Child 1 migration creates only:
 
 - `exercise_catalog`;
 - `exercise_aliases`;
@@ -398,8 +490,9 @@ backup restoration/export so captured history is not discarded.
 
 ## Intentionally deferred
 
-- Program/week/template entities and periodization rules
-- Workout generation and progression recommendations
+- Program/week entities, schedules, and periodization rules
+- Workout generation and progression strategies beyond explicit weighted
+  double progression
 - Volume, deload, substitution, and recovery-based coaching policy
 - Weekly coaching review and Terra fitness prompts
 - Rest timers, gym workflow redesign, charts, and workout UI redesign

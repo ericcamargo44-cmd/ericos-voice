@@ -31,6 +31,9 @@ import {
   resolveExerciseIdentity,
 } from "./repository.js";
 import {
+  progressionPolicySchema,
+} from "./progressionContracts.js";
+import {
   addTemplateExerciseInputSchema,
   archiveWorkoutTemplateInputSchema,
   createWorkoutTemplateInputSchema,
@@ -166,6 +169,7 @@ function readTemplateById(
       exerciseOrder: workoutTemplateExercises.exerciseOrder,
       canonicalName: exerciseCatalog.canonicalName,
       plannedTarget: workoutTemplateExercises.plannedTarget,
+      progressionPolicy: workoutTemplateExercises.progressionPolicy,
       notes: workoutTemplateExercises.notes,
     })
     .from(workoutTemplateExercises)
@@ -182,6 +186,9 @@ function readTemplateById(
       plannedTarget: templatePlannedTargetSchema.parse(
         exercise.plannedTarget,
       ),
+      progressionPolicy: exercise.progressionPolicy === null
+        ? null
+        : progressionPolicySchema.parse(exercise.progressionPolicy),
       notes: exercise.notes,
     }));
 

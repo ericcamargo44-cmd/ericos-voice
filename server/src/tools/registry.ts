@@ -14,6 +14,9 @@ import {
   createFitnessToolDefinitions,
 } from "./fitnessTools.js";
 import {
+  createProgressionToolDefinitions,
+} from "./progressionTools.js";
+import {
   createWorkoutImportToolDefinitions,
 } from "./workoutImportTools.js";
 import {
@@ -338,6 +341,7 @@ const toolRegistry: Record<string, ToolDefinition> = {
   },
   ...createFitnessToolDefinitions(),
   ...createTemplateToolDefinitions(),
+  ...createProgressionToolDefinitions(),
   ...createWorkoutImportToolDefinitions(),
   ...createAnalysisToolDefinitions(),
 };

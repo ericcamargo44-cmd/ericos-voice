@@ -37,6 +37,9 @@ import {
   createFitnessRealtimeTools,
 } from "./lib/fitnessRealtimeTools";
 import {
+  createProgressionRealtimeTools,
+} from "./lib/progressionRealtimeTools";
+import {
   createTemplateRealtimeTools,
 } from "./lib/templateRealtimeTools";
 import type {
@@ -1629,6 +1632,28 @@ setActiveSkill("Workout Coach");
       });
 
       const {
+        setTemplateProgressionPolicyTool,
+        evaluateTemplateProgressionTool,
+        evaluateWorkoutTemplateProgressionTool,
+        applyTemplateProgressionTool,
+      } = createProgressionRealtimeTools({
+        callTool: (toolName, input) => callTool(toolName, input),
+        getOperationId: (action, input) => {
+          const logicalRequestId =
+            lastRoutedUserMessageRef.current ??
+            `fallback:${action}:${JSON.stringify(input)}`;
+
+          return fitnessOperationIdsRef.current.getOrCreate(
+            logicalRequestId,
+            action,
+            input,
+          );
+        },
+        recordActivity: resetIdleTimer,
+        activateWorkout: () => setActiveSkill("Workout Coach"),
+      });
+
+      const {
         runDeepAnalysisTool,
         getRecentAnalysesTool,
         getAnalysisTool,
@@ -1706,6 +1731,9 @@ ROUTING RULES
 - If Eric explicitly says "morning briefing" or asks to be briefed on his day, call get_morning_briefing before answering.
 - For a NEW workout, active workout, exercise addition, individual set, set correction, skipped set, completion, or cancellation, use the normalized local fitness tools. Never use Terra for these actions.
 - Workout templates are reusable local plans. Use the template tools to create, read, edit, reorder, archive, or start a named template; never use Terra for routine template operations.
+- Simple progression questions such as "Should I move incline up?" or "Did I earn 75s?" call evaluate_template_progression. "How did I progress on Push A?" calls evaluate_workout_template_progression. These are deterministic local reads and never use Terra.
+- A progression rule must be explicit. "Add 5 pounds once I hit all three sets of 10" calls set_template_progression_policy with strategy double_progression and loadIncrement 5. Never infer an increment from the exercise or equipment.
+- Progression evaluation never changes a template. Call apply_template_progression only after Eric explicitly asks to apply the exact INCREASE recommendation returned by the evaluation tool. Never automatically decrease a load.
 - Use save_workout_checkin only for explicit one-shot retrospective legacy check-ins, not for a new or active normalized workout.
 - If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
 - Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
@@ -1720,6 +1748,7 @@ DEEP ANALYSIS
 - For analysis of workouts, projects, daily context, or other saved personal history, use webMode=off. This is the default Terra mode.
 - Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
 - Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" may use Terra; "What did I hit last time?" uses get_previous_exercise_performance.
+- A narrow double-progression decision stays local. Broad plateau diagnosis, recovery/readiness questions, deload decisions, or "why has this stalled for a month?" remain deep-analysis questions and must not be answered by the deterministic progression tools.
 - Do not call Terra for timeless explanations or casual conversation.
 - Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
 - Use webMode=auto only when current external information may materially help and there is a concrete reason not to use required. Never make auto the default.
@@ -1797,6 +1826,10 @@ External actions are not enabled yet.
           getWorkoutTemplateTool,
           archiveWorkoutTemplateTool,
           startWorkoutFromTemplateTool,
+          setTemplateProgressionPolicyTool,
+          evaluateTemplateProgressionTool,
+          evaluateWorkoutTemplateProgressionTool,
+          applyTemplateProgressionTool,
           saveWorkoutTool,
           getRecentWorkoutsTool,
           createProjectTool,

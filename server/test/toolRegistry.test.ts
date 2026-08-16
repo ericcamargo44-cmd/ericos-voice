@@ -32,6 +32,10 @@ const expectedMetadata = {
   get_workout_template: "read",
   archive_workout_template: "write",
   start_workout_from_template: "write",
+  set_template_progression_policy: "write",
+  evaluate_template_progression: "read",
+  evaluate_workout_template_progression: "read",
+  apply_template_progression: "write",
   parse_workout_import: "read",
   confirm_workout_import: "write",
   run_deep_analysis: "read",
@@ -263,5 +267,59 @@ test("workout template schemas are strict operation-based local contracts", () =
     operationId: "registry-template-start",
     templateName: "Fixture Push",
     model: "not-allowed",
+  }).success, false);
+});
+
+test("progression schemas separate read-only evaluation from explicit apply", () => {
+  const setPolicy = getRegisteredTool("set_template_progression_policy");
+  const evaluate = getRegisteredTool("evaluate_template_progression");
+  const evaluateWhole = getRegisteredTool(
+    "evaluate_workout_template_progression",
+  );
+  const apply = getRegisteredTool("apply_template_progression");
+
+  assert.ok(setPolicy);
+  assert.ok(evaluate);
+  assert.ok(evaluateWhole);
+  assert.ok(apply);
+  assert.equal(setPolicy.inputSchema.safeParse({
+    operationId: "registry-progression-policy",
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    progressionPolicy: {
+      strategy: "double_progression",
+      loadIncrement: 5,
+    },
+  }).success, true);
+  assert.equal(setPolicy.inputSchema.safeParse({
+    operationId: "registry-progression-policy-invalid",
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    progressionPolicy: {
+      strategy: "double_progression",
+      loadIncrement: 5,
+      instruction: "increase when easy",
+    },
+  }).success, false);
+  assert.equal(evaluate.inputSchema.safeParse({
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+  }).success, true);
+  assert.equal(evaluate.inputSchema.safeParse({
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    operationId: "reads-do-not-reserve-operations",
+  }).success, false);
+  assert.equal(evaluateWhole.inputSchema.safeParse({
+    templateName: "Fixture Push",
+    limit: 51,
+  }).success, false);
+  assert.equal(apply.inputSchema.safeParse({
+    operationId: "registry-progression-apply",
+    templateName: "Fixture Push",
+    exerciseName: "Fixture Press",
+    expectedRecommendation: {
+      decision: "HOLD",
+    },
   }).success, false);
 });

@@ -18,6 +18,9 @@ import type {
   WorkoutTemplateStatus,
 } from "../fitness/contracts.js";
 import type {
+  ProgressionPolicy,
+} from "../fitness/progressionContracts.js";
+import type {
   AnalysisStatus,
   AnalysisType,
   Confidence,
@@ -345,6 +348,9 @@ export const workoutTemplateExercises = sqliteTable(
     plannedTarget: text("planned_target_json", {
       mode: "json",
     }).$type<PlannedExerciseTarget>().notNull(),
+    progressionPolicy: text("progression_policy_json", {
+      mode: "json",
+    }).$type<ProgressionPolicy>(),
     notes: text("notes"),
     createdAt: integer("created_at", {
       mode: "timestamp_ms",
