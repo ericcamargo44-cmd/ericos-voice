@@ -368,3 +368,7 @@ export function listRegisteredTools() {
     approvalRequired: definition.approvalRequired,
   }));
 }
+
+export function listRegisteredToolDefinitions(): ToolDefinition[] {
+  return Object.values(toolRegistry);
+}

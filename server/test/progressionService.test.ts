@@ -754,8 +754,8 @@ test("progression tools audit compact metadata and routing stays local", async (
     assert.equal(serializedAudit.includes("targetSets"), false);
     assert.equal(serializedAudit.includes("plannedTarget"), false);
 
-    const appSource = readFileSync(
-      new URL("../../client/src/App.tsx", import.meta.url),
+    const instructionsSource = readFileSync(
+      new URL("../src/luna/instructions.ts", import.meta.url),
       "utf8",
     );
     const serverSource = readFileSync(
@@ -767,10 +767,10 @@ test("progression tools audit compact metadata and routing stays local", async (
       "utf8",
     )}`;
 
-    assert.ok(appSource.includes("Should I move incline up?"));
-    assert.ok(appSource.includes("why has this stalled for a month?"));
-    assert.ok(appSource.includes("evaluate_template_progression"));
-    assert.ok(appSource.includes("apply_template_progression"));
+    assert.ok(instructionsSource.includes('"Did I earn 75?"'));
+    assert.ok(instructionsSource.includes('"Why has incline stalled?"'));
+    assert.ok(instructionsSource.includes("evaluate_template_progression"));
+    assert.ok(instructionsSource.includes("apply_template_progression"));
     assert.equal(/openai|responses\.create|runDeepAnalysis/i.test(combined), false);
   } finally {
     harness.temporary.close();

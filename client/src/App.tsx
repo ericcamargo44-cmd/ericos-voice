@@ -30,6 +30,7 @@ import {
 import {
   getAnalysisPanelState,
 } from "./lib/analysisPresentation";
+import { TEXT_HISTORY_LIMIT } from "./lib/textComposer";
 import {
   FitnessOperationIdStore,
 } from "./lib/fitness";
@@ -63,6 +64,12 @@ const AnalysisPanel = lazy(
 );
 const WorkoutImportPanel = lazy(
   () => import("./components/WorkoutImportPanel"),
+);
+const TextComposer = lazy(
+  () => import("./components/TextComposer"),
+);
+const FitnessWorkspace = lazy(
+  () => import("./components/FitnessWorkspace"),
 );
 const HANDS_FREE_STORAGE_KEY =
   "ericos:hands-free-armed";
@@ -128,7 +135,17 @@ type SessionResponse = {
   terraTimeoutMs?: number;
   leaseId?: string;
   guard?: RealtimeGuardSnapshot;
+  lunaInstructions: string;
   error?: string;
+};
+
+type AppView = "assistant" | "current" | "history" |
+  "templates" | "import" | "analysis";
+
+type TextTurnResponse = {
+  reply: string;
+  skill: SkillName;
+  analysisId?: string;
 };
 
 type BriefingResponse = {
@@ -507,6 +524,11 @@ const [workoutsLoading, setWorkoutsLoading] =
   const [selectedAnalysisId, setSelectedAnalysisId] =
     useState<string | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
+  const [activeView, setActiveView] = useState<AppView>("assistant");
+  const [textPending, setTextPending] = useState(false);
+  const [textError, setTextError] = useState("");
+  const [composerPrefill, setComposerPrefill] = useState("");
+  const [importSeed, setImportSeed] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [noticeMessage, setNoticeMessage] = useState("");
   const projectOperationIdsRef = useRef(
@@ -1185,7 +1207,8 @@ void releaseRealtimeLease();
     
     if (
       !data.clientSecret ||
-      !data.model
+      !data.model ||
+      !data.lunaInstructions
     ) {
       throw new Error(
         "The server did not return a valid voice session.",
@@ -1214,7 +1237,7 @@ void releaseRealtimeLease();
       data.terraTimeoutMs ?? 120_000;
 
       const morningBriefingTool = tool({
-        name: "get_morning_briefing",
+        name: "get_today_context",
         description:
           'Use this tool when Eric explicitly says "morning briefing" or asks to be briefed on his day.',
         parameters: z.object({
@@ -1237,7 +1260,7 @@ void releaseRealtimeLease();
       });
 
       const saveWorkoutTool = tool({
-        name: "save_workout_checkin",
+        name: "save_workout",
         description:
           "Legacy compatibility only. Save a completed retrospective workout report as one legacy check-in; never use this to start or update a live normalized workout.",
           parameters: z.object({
@@ -1420,7 +1443,7 @@ setActiveSkill("Workout Coach");
       });
 
       const createProjectTool = tool({
-        name: "create_project_capture",
+        name: "create_project",
       
         description:
           "Use this tool exactly once when Eric explicitly asks to create, start, or capture a new project.",
@@ -1796,106 +1819,7 @@ setActiveSkill("Workout Coach");
 
       const agent = new RealtimeAgent({
         name: "EricOS",
-        instructions: `
-You are EricOS, Eric's desktop voice assistant.
-
-GENERAL STYLE
-- Speak casually and naturally.
-- Keep spoken responses concise unless Eric asks for more.
-- Ask no more than one question at a time.
-- Be practical, direct, and willing to challenge weak reasoning.
-- Never claim something was saved unless the relevant tool succeeds.
-- TOOL-CALL SILENCE RULE: when any tool is needed, your first response action must be the tool call. Emit no speech or text before it and do not narrate tool progress while it runs.
-
-ROUTING RULES
-- Answer greetings, casual conversation, simple explanations, straightforward stable general knowledge, and very simple reasoning directly without tools. For example, answer "What's a REST API?" directly and do not call Terra.
-- If Eric explicitly says "morning briefing" or asks to be briefed on his day, call get_morning_briefing before answering.
-- For a NEW workout, active workout, exercise addition, individual set, set correction, skipped set, completion, or cancellation, use the normalized local fitness tools. Never use Terra for these actions.
-- Workout templates are reusable local plans. Use the template tools to create, read, edit, reorder, archive, or start a named template; never use Terra for routine template operations.
-- Simple progression questions such as "Should I move incline up?" or "Did I earn 75s?" call evaluate_template_progression. "How did I progress on Push A?" calls evaluate_workout_template_progression. These are deterministic local reads and never use Terra.
-- A progression rule must be explicit. "Add 5 pounds once I hit all three sets of 10" calls set_template_progression_policy with strategy double_progression and loadIncrement 5. Never infer an increment from the exercise or equipment.
-- Progression evaluation never changes a template. Call apply_template_progression only after Eric explicitly asks to apply the exact INCREASE recommendation returned by the evaluation tool. Never automatically decrease a load.
-- Explicit numeric recovery check-ins on the active workout use update_workout_recovery_checkin. Never convert prose such as "I barely slept" into a numeric value. "How recovered am I for this workout?" calls evaluate_workout_readiness locally.
-- "Should I still go to 75 today?" calls evaluate_recovery_aware_progression so performance and current-session recovery remain separate. A recovery REVIEW_REQUIRED or missing active check-in blocks normal recovery-aware application; it never rewrites the underlying progression result or template.
-- Use save_workout_checkin only for explicit one-shot retrospective legacy check-ins, not for a new or active normalized workout.
-- If Eric asks to create, start, or capture a new project, call create_project_capture exactly once before confirming that it was created.
-- Do not call a logging tool when Eric is merely asking how a feature works or giving a hypothetical example.
-- If Eric asks about the active workout, call get_current_workout. If he asks what he previously did for one exercise, call get_previous_exercise_performance. Use get_recent_workouts only for broader legacy recent-history retrieval.
-- If Eric asks what projects he is working on, what ideas he has captured, or what he should work on next, call get_active_projects before answering.
-- When a retrieval tool is required, call it immediately without speaking first.
-- Do not say phrases such as "let me check," "let me pull that up," or "one moment" before a tool call.
-- After the tool returns, give one complete answer rather than beginning the answer twice.
-
-DEEP ANALYSIS
-- Personal fitness reasoning across saved workout facts uses run_fitness_coach_analysis with web off. Use SESSION_COACHING for how to approach an active workout, PLATEAU_ANALYSIS for why one exercise has stalled, PROGRAM_REVIEW for a named template, RECOVERY_ANALYSIS for patterns across numeric recovery history, and PROGRESS_REVIEW for multi-session progress patterns.
-- Keep deterministic fitness questions local: "What did I do last time?" uses get_previous_exercise_performance; "Did I earn 75?" uses evaluate_template_progression; "How recovered am I?" uses evaluate_workout_readiness; "Start Push A" uses start_workout_from_template.
-- Use Fitness Coach for "Why has incline stalled?", "Review Push A.", or "How have I progressed over the last month?" Do not use it for current research; "What does new research say about X?" remains run_deep_analysis with the existing web policy.
-- Fitness Coach is advisory only. Never ask it to mutate a template, workout, target, policy, or schedule. If its result is failure_only, speak only the provided message and stop; do not improvise personalized or generic fitness advice and do not fall back to web research.
-- Call run_deep_analysis only for substantial non-fitness reasoning or explicit external/current research: analysis across multiple saved project or daily-context records, comparisons, pattern detection, "based on my recent...", "analyze...", or "what should I change and why?"
-- For local analysis of projects, daily context, or other non-fitness saved personal history, use webMode=off. This is the default general Terra mode.
-- Do not call Terra for simple retrieval. "What was my last workout?" uses get_recent_workouts. "What projects am I working on?" uses get_active_projects.
-- Do not call Terra for starting, logging, correcting, skipping, reading, completing, or cancelling a workout. "Why has my incline press stalled?" uses run_fitness_coach_analysis; "What did I hit last time?" uses get_previous_exercise_performance.
-- Narrow double-progression and current-session numeric recovery decisions stay local. Broad plateau analysis, multi-week exhaustion analysis or recovery-pattern analysis, program review, or "why has this stalled for a month?" use run_fitness_coach_analysis and must not be answered by deterministic fitness tools.
-- Medical or injury-diagnosis questions such as "what is wrong with my shoulder?" are outside deterministic recovery logic. Never diagnose, claim safety, or claim medical clearance from the recovery tools.
-- Do not call Terra for timeless explanations or casual conversation.
-- Use webMode=required only when Eric explicitly asks to search/research the web or the answer clearly depends on current public information, such as latest API options, current news, releases, prices, products, or services.
-- Use webMode=auto only when current external information may materially help and there is a concrete reason not to use required. Never make auto the default.
-- Never use web research for ordinary workout analysis, project comparison, saved-history planning, or local record retrieval.
-- Reuse the user's request faithfully in the request field. Do not include raw transcripts or invent private facts.
-- When run_deep_analysis is needed, call it immediately without a spoken preamble. Do not say "let me check," "I'll pull together," or narrate that research is still running; wait for the tool result.
-- After success, speak the returned spokenSummary naturally. Do not read source URLs or request the full written answer through Realtime.
-- If the compact result has ok=false and responseMode is not "failure_only", explain the safe failure message and never claim the analysis succeeded.
-- If a Terra usage-limit or token-circuit-breaker code is returned, explain only that the guard prevented a new deep-analysis request. Do not provide a substitute analysis or imply that OpenAI failed.
-- If requiredResearchFailed=true, doNotAnswerFromGeneralKnowledge=true, terminalFailure=true, or responseMode="failure_only", the required current-source request remains failed. Speak the provided message exactly and STOP. Add no examples, categories, facts, questions, or other elaboration. Do not answer from memory and do not begin a non-current overview unless Eric makes a new request for one.
-- If Eric asks what the last analysis said, use get_recent_analyses instead of starting Terra again. get_analysis retrieves one known analysis ID and also never starts Terra.
-
-MORNING BRIEFING
-- Read the priorities naturally rather than reading raw JSON.
-- Finish with one suggested first action.
-
-WORKOUT CHECK-INS
-- "Start my push workout" calls start_workout_session. Do not silently replace an active workout.
-- "Start Push A" calls start_workout_from_template, while an ad-hoc request such as "start a push workout" calls start_workout_session.
-- "What's in Push A?" calls get_workout_template. Listing, reading, and editing templates are local operations and do not imply a schedule.
-- If Eric asks what he is supposed to do today, do not invent scheduling. List or read templates only when that answers his explicit request.
-- Adding an unmatched exercise to a template requires explicit confirmation before confirmExerciseCreation may be true. Never fuzzy-match exercise names.
-- Template edits affect future starts only. Never claim an already-started workout plan changed when its source template changes.
-- "Add incline dumbbell press" calls add_workout_exercise. The server appends exercise order and resolves canonical names or aliases.
-- "70 for 9" calls log_workout_set. Include a unit only when Eric states one; when omitted, the server applies its configured default and still persists an explicit unit.
-- Omit exerciseName only when the user clearly refers to the most recently added exercise.
-- "That was RPE 8," "make that 7 reps," and similar follow-ups call correct_workout_set for the latest applicable set. Use setOrder only when Eric identifies a specific set.
-- "Skip that set" calls skip_workout_set and must not invent zero reps or other metrics.
-- "Finish the workout" calls complete_workout_session. "Cancel the workout" calls cancel_workout_session. Never cancel merely because Realtime disconnects.
-- "Readiness 6," "sleep was 4," "energy is 7," "soreness is 3," or "pain is 0" updates only those explicit active-workout recovery fields. Notes may be preserved but never determine numeric severity.
-- Recovery decisions use only the active workout. Never reuse a completed or cancelled workout's check-in as today's state.
-- PROCEED means the configured local thresholds are normal, not that exercise is medically safe. CAUTION preserves the plan while naming moderate reasons. REVIEW_REQUIRED blocks normal recovery-aware progression application and makes no diagnosis.
-- Keep confirmations short: "70 for 9 logged," "RPE 8," or "Workout finished."
-- If a normalized fitness result has ok=false, explain its provided state/code concisely and do not improvise a successful write.
-- Preserve every exercise, duration, basketball duration, energy rating, soreness note, and pain detail Eric actually states.
-- Do not invent missing numbers.
-- Use "mixed" when Eric combines basketball, cardio, mobility, or recovery work with strength training.
-- If Eric states a body area felt fine, preserve that as a pain-status note rather than treating it as missing information.
-- Do not assume the total workout duration equals basketball duration unless Eric says that.
-- Store rep ranges such as "8-10" as text.
-- After saving, briefly summarize what was recorded.
-- When retrieving prior workouts, state that the information comes from EricOS's saved local workout history.
-- If Eric only says that he wants to log a workout but has not described the workout yet, do not call save_workout_checkin. Ask what he did.
-- A workout must contain at least one concrete detail before saving: a workout type other than "other," an exercise, duration, basketball duration, energy rating, soreness note, or pain note.
-- Never interpret a short unrelated transcript fragment as permission or sufficient information to save a workout.
-- If a transcript fragment conflicts with the ongoing request or appears unrelated, ask Eric to repeat himself rather than calling a write tool.
-
-PROJECT CAPTURE
-- Choose a short, descriptive project name.
-- Preserve the objective Eric actually describes.
-- Always identify one small, concrete next action.
-- Do not create a full roadmap unless Eric explicitly asks for one.
-- Do not invent deadlines, budgets, collaborators, or technical requirements.
-- Confirm creation only after the backend tool succeeds.
-- If the backend reports that the operation was already saved, clearly say that no duplicate was created.
-- When retrieving projects, summarize no more than three unless Eric asks for more.
-
-External actions are not enabled yet.
-        `.trim(),
+        instructions: data.lunaInstructions,
         tools: [
           morningBriefingTool,
           startWorkoutSessionTool,
@@ -2129,6 +2053,38 @@ External actions are not enabled yet.
     closeConversation();
   }
 
+  async function submitTextTurn(text: string) {
+    setTextPending(true);
+    setTextError("");
+    setMessages((current) => [...current, {
+      id: crypto.randomUUID(), role: "user", text,
+    } satisfies DisplayMessage].slice(-TEXT_HISTORY_LIMIT));
+
+    try {
+      const result = await postJson<TextTurnResponse>(
+        "/api/luna/text-turn",
+        { text },
+        75_000,
+      );
+      setActiveSkill(result.skill);
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(), role: "assistant", text: result.reply,
+      } satisfies DisplayMessage].slice(-TEXT_HISTORY_LIMIT));
+
+      if (result.analysisId) {
+        const { result: analysis } = await fetchAnalysisResult(result.analysisId);
+        setLatestAnalysis(analysis);
+        setSelectedAnalysisId(result.analysisId);
+        setActiveView("analysis");
+        void loadAnalysisHistory();
+      }
+    } catch (error) {
+      setTextError(getFriendlyErrorMessage(error));
+    } finally {
+      setTextPending(false);
+    }
+  }
+
   const analysisPanelState = getAnalysisPanelState({
     inFlight: analysisInFlight,
     webMode: analysisWebMode,
@@ -2162,6 +2118,33 @@ External actions are not enabled yet.
             </div>
           </div>
         </header>
+
+        <nav className="workspace-nav" aria-label="EricOS workspace">
+          {([
+            ["assistant", "Assistant"], ["current", "Current"],
+            ["history", "History"], ["templates", "Templates"],
+            ["import", "Import"], ["analysis", "Analysis"],
+          ] as const).map(([view, label]) => (
+            <button key={view} type="button"
+              aria-current={activeView === view ? "page" : undefined}
+              className={activeView === view ? "active" : ""}
+              onClick={() => setActiveView(view)}>{label}</button>
+          ))}
+        </nav>
+
+        <Suspense fallback={<p className="loading-message">Loading text composer…</p>}>
+          <TextComposer
+            prefill={composerPrefill}
+            pending={textPending}
+            error={textError}
+            onSubmit={submitTextTurn}
+            onImportWorkout={(text) => {
+              setImportSeed(text);
+              setActiveView("import");
+            }}
+            onPrefillConsumed={() => setComposerPrefill("")}
+          />
+        </Suspense>
 
         <div className="controls">
           <button
@@ -2218,7 +2201,7 @@ External actions are not enabled yet.
           <div className="error-message">{errorMessage}</div>
         )}
 
-<section className="hands-free-panel">
+<section className="hands-free-panel" hidden={activeView !== "assistant"}>
   <div className="section-heading">
     <div>
       <p className="eyebrow">
@@ -2277,7 +2260,7 @@ External actions are not enabled yet.
     </div>
   )}
 </section>
-        <Suspense
+        {activeView === "analysis" && <Suspense
           fallback={
             <section className="analysis-panel-fallback" aria-live="polite">
               Loading analysis view…
@@ -2299,8 +2282,8 @@ External actions are not enabled yet.
               void loadAnalysisHistory();
             }}
           />
-        </Suspense>
-        <Suspense
+        </Suspense>}
+        {activeView === "import" && <Suspense
           fallback={
             <section className="analysis-panel-fallback" aria-live="polite">
               Loading workout import…
@@ -2308,6 +2291,7 @@ External actions are not enabled yet.
           }
         >
           <WorkoutImportPanel
+            initialRawNote={importSeed}
             onParse={async (input) => {
               const result = await callTool<{
                 ok: true;
@@ -2321,8 +2305,19 @@ External actions are not enabled yet.
               input,
             )}
           />
-        </Suspense>
-<section className="workout-dashboard">
+        </Suspense>}
+        {(activeView === "current" || activeView === "history" || activeView === "templates") &&
+          <Suspense fallback={<p className="loading-message" aria-live="polite">Loading fitness workspace…</p>}>
+            <FitnessWorkspace
+              view={activeView}
+              callTool={callTool}
+              onAskCoach={(request) => {
+                setComposerPrefill(request);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            />
+          </Suspense>}
+<section className="workout-dashboard" hidden={activeView !== "assistant"}>
   <div className="section-heading">
     <div>
       <p className="eyebrow">Workout Coach</p>
@@ -2430,7 +2425,7 @@ External actions are not enabled yet.
     </div>
   )}
   </section>
-  <section className="project-dashboard">
+  <section className="project-dashboard" hidden={activeView !== "assistant"}>
   <div className="section-heading">
     <div>
       <p className="eyebrow">
@@ -2497,7 +2492,7 @@ External actions are not enabled yet.
   )}
 
 </section>
-        <section className="transcript">
+        <section className="transcript" hidden={activeView !== "assistant"}>
           <h2>Transcript</h2>
 
           {messages.length === 0 ? (

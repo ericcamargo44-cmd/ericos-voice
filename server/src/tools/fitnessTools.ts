@@ -17,6 +17,7 @@ import {
   FitnessOperationError,
   getCurrentWorkout,
   getFitnessConfiguration,
+  listRecentWorkoutSessions,
   getPreviousPerformanceForExercise,
   logSetInActiveWorkout,
   previousExercisePerformanceQuerySchema,
@@ -36,6 +37,10 @@ type FitnessToolDependencies = {
   now?: () => Date;
   configuration?: FitnessConfiguration;
 };
+
+const normalizedHistoryInputSchema = z.object({
+  limit: z.number().int().min(1).max(20).default(12),
+}).strict();
 
 function toFitnessFailure(error: FitnessOperationError) {
   return {
@@ -318,6 +323,28 @@ export function createFitnessToolDefinitions(
               performances: [],
             };
       }),
+    },
+    get_normalized_workout_history: {
+      name: "get_normalized_workout_history",
+      description:
+        "Return newest-first terminal normalized workout history using a bounded presentation-safe projection.",
+      access: "read",
+      approvalRequired: false,
+      inputSchema: normalizedHistoryInputSchema,
+      auditInput: readAuditInput,
+      auditOutput: (output) => ({
+        ok: (output as { ok?: unknown }).ok === true,
+        workoutCount: Array.isArray((output as { workouts?: unknown }).workouts)
+          ? (output as { workouts: unknown[] }).workouts.length
+          : 0,
+      }),
+      execute: (input) => {
+        const { limit } = normalizedHistoryInputSchema.parse(input);
+        const workouts = listRecentWorkoutSessions(limit, database)
+          .filter((session) => session.status !== "in_progress")
+          .map(compactWorkout);
+        return { ok: true, workouts, workoutCount: workouts.length };
+      },
     },
     complete_workout_session: {
       name: "complete_workout_session",

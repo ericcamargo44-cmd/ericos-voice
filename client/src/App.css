@@ -19,11 +19,50 @@ button {
 
 .assistant-card {
   width: min(760px, 100%);
+  min-width: 0;
+  max-width: 100%;
   padding: 32px;
   border: 1px solid #333;
   border-radius: 20px;
   background: #181818;
   text-align: left;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.workspace-nav {
+  display: flex;
+  gap: 0.35rem;
+  margin: 1rem 0;
+  padding: 0.3rem;
+  overflow-x: auto;
+  border: 1px solid #d8dee9;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.workspace-nav button {
+  flex: 0 0 auto;
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  color: #475467;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.workspace-nav button:hover,
+.workspace-nav button:focus-visible {
+  background: #eef1ff;
+}
+
+.workspace-nav button.active {
+  color: #fff;
+  background: #445dff;
 }
 
 .eyebrow {

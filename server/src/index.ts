@@ -46,6 +46,8 @@ import {
 import {
   listRegisteredTools,
 } from "./tools/registry.js";
+import { lunaInstructions } from "./luna/instructions.js";
+import { lunaTextInputSchema, runLunaTextTurn } from "./luna/textTurn.js";
 const app = express();
 const wakeWordService =
   new OpenWakeWordService();
@@ -315,6 +317,7 @@ app.post(
             getIdleTimeoutSeconds(),
           terraTimeoutMs:
             getTerraTimeoutMs(),
+          lunaInstructions,
   
           leaseId: lease.leaseId,
           guard: lease.guard,
@@ -756,6 +759,34 @@ app.get(
     });
   },
 );
+app.post(
+  "/api/luna/text-turn",
+  async (request: Request, response: Response) => {
+    const parsed = lunaTextInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({
+        error: "Enter a message between 1 and 4,000 characters.",
+      });
+      return;
+    }
+
+    if (!process.env.OPENAI_API_KEY) {
+      response.status(503).json({ error: "Luna text is not configured." });
+      return;
+    }
+
+    try {
+      response.status(200).json(await runLunaTextTurn(parsed.data));
+    } catch (error) {
+      console.error("Luna text turn failed:",
+        error instanceof Error ? error.name : "unknown error");
+      response.status(502).json({
+        error: "Luna could not complete that text request.",
+      });
+    }
+  },
+);
+
 const httpServer = app.listen(port, serverHost, () => {
   console.log(`EricOS server running at http://localhost:${port}`);
 });

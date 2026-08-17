@@ -20,6 +20,7 @@ const expectedMetadata = {
   skip_workout_set: "write",
   get_current_workout: "read",
   get_previous_exercise_performance: "read",
+  get_normalized_workout_history: "read",
   complete_workout_session: "write",
   cancel_workout_session: "write",
   create_workout_template: "write",

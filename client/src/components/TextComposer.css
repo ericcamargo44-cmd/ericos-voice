@@ -1,0 +1,11 @@
+.text-composer { margin: 1rem 0; padding: 1rem; border: 1px solid #d8dee9; border-radius: 14px; color: #182230; background: #f8fafc; }
+.composer-heading, .composer-actions, .composer-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.composer-heading h2 { margin: 0; }
+.composer-heading span, .composer-actions p { color: #667085; font-size: .82rem; }
+.text-composer textarea { box-sizing: border-box; width: 100%; margin-top: .75rem; padding: .8rem; resize: vertical; border: 1px solid #b9c2d0; border-radius: 10px; font: inherit; line-height: 1.4; }
+.text-composer textarea:focus { outline: 3px solid rgba(68, 93, 255, .2); border-color: #445dff; }
+.composer-actions { margin-top: .55rem; }
+.composer-actions p { margin: 0; }
+.composer-suggestion { margin-top: .75rem; padding: .75rem; border-radius: 10px; color: #4d3710; background: #fff4d6; }
+.composer-suggestion p { margin: 0; }
+@media (max-width: 640px) { .composer-actions, .composer-suggestion { align-items: stretch; flex-direction: column; } }

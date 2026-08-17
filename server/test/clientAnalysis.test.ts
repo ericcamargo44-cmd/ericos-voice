@@ -135,13 +135,13 @@ test("analysis start requires enough remaining hard-session time", () => {
 });
 
 test("Luna's global prompt does not inject Calendar status into unrelated analysis failures", () => {
-  const appSource = readFileSync(
-    new URL("../../client/src/App.tsx", import.meta.url),
+  const instructionsSource = readFileSync(
+    new URL("../src/luna/instructions.ts", import.meta.url),
     "utf8",
   );
 
   assert.doesNotMatch(
-    appSource,
+    instructionsSource,
     /Clearly mention that Google Calendar is not connected yet/,
   );
 });
@@ -151,8 +151,8 @@ test("guard rejection cleanup restores analysis activity and forbids a substitut
     new URL("../../client/src/lib/analysisRealtimeTools.ts", import.meta.url),
     "utf8",
   );
-  const appSource = readFileSync(
-    new URL("../../client/src/App.tsx", import.meta.url),
+  const instructionsSource = readFileSync(
+    new URL("../src/luna/instructions.ts", import.meta.url),
     "utf8",
   );
 
@@ -161,7 +161,7 @@ test("guard rejection cleanup restores analysis activity and forbids a substitut
     /finally\s*\{\s*options\.finishAnalysis\(\)/,
   );
   assert.match(
-    appSource,
-    /usage-limit or token-circuit-breaker code[\s\S]*Do not provide a substitute analysis/,
+    instructionsSource,
+    /usage guards are final[\s\S]*Do not provide substitute analysis/,
   );
 });

@@ -925,8 +925,8 @@ test("template tools keep audits compact and invoke no model path", async () => 
       new URL("../../client/src/lib/templateRealtimeTools.ts", import.meta.url),
       "utf8",
     );
-    const appSource = readFileSync(
-      new URL("../../client/src/App.tsx", import.meta.url),
+    const instructionsSource = readFileSync(
+      new URL("../src/luna/instructions.ts", import.meta.url),
       "utf8",
     );
 
@@ -935,9 +935,9 @@ test("template tools keep audits compact and invoke no model path", async () => 
       assert.equal(source.includes("responses.create"), false);
       assert.equal(source.includes("OPENAI_API_KEY"), false);
     }
-    assert.ok(appSource.includes("startWorkoutFromTemplateTool"));
-    assert.ok(appSource.includes('"Start Push A" calls start_workout_from_template'));
-    assert.ok(appSource.includes("do not invent scheduling"));
+    assert.ok(clientSource.includes("startWorkoutFromTemplateTool"));
+    assert.ok(instructionsSource.includes('"Start Push A" uses start_workout_from_template'));
+    assert.ok(instructionsSource.includes("Do not invent deadlines"));
   } finally {
     harness.temporary.close();
   }

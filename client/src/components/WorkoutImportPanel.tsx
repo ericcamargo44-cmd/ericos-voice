@@ -1,4 +1,4 @@
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
 
 import {
   canConfirmWorkoutImport,
@@ -12,6 +12,7 @@ import {
 import "./WorkoutImportPanel.css";
 
 type WorkoutImportPanelProps = {
+  initialRawNote?: string;
   onParse: (input: {
     rawNote: string;
     performedAt?: string;
@@ -57,6 +58,7 @@ function friendlyError(error: unknown) {
 }
 
 export default function WorkoutImportPanel({
+  initialRawNote = "",
   onParse,
   onConfirm,
 }: WorkoutImportPanelProps) {
@@ -64,6 +66,12 @@ export default function WorkoutImportPanel({
     workoutImportReducer,
     initialWorkoutImportState,
   );
+
+  useEffect(() => {
+    if (initialRawNote) {
+      dispatch({ type: "edit", rawNote: initialRawNote });
+    }
+  }, [initialRawNote]);
 
   async function parseNote() {
     dispatch({ type: "parse_start" });

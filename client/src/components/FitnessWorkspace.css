@@ -1,0 +1,34 @@
+.fitness-workspace { margin-top: 1.25rem; }
+.fitness-details { display: grid; gap: .8rem; }
+.fitness-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; }
+.fitness-metrics div, .exercise-card, .recovery-card, .empty-state { padding: .85rem; border: 1px solid #d8dee9; border-radius: 12px; color: #182230; background: #fff; }
+.fitness-metrics dt { color: #667085; font-size: .78rem; text-transform: uppercase; }
+.fitness-metrics dd { margin: .2rem 0 0; font-weight: 650; }
+.exercise-card h3, .exercise-card h4, .recovery-card h3, .empty-state h3 { margin-top: 0; }
+.exercise-card p, .exercise-card ol { margin-bottom: .45rem; }
+.planned-target { display: grid; gap: .2rem; padding: .65rem; border-left: 4px solid #445dff; border-radius: 6px; background: #eef1ff; }
+.planned-target strong, .performed-sets > strong { color: #344054; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; }
+.performed-sets { margin-top: .75rem; padding-top: .7rem; border-top: 1px solid #d8dee9; }
+.recovery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .65rem; margin-bottom: .8rem; }
+.recovery-signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: .5rem; margin: 0 0 1rem; }
+.recovery-signals div { padding: .55rem; border-radius: 8px; background: #f4f6f9; }
+.recovery-signals dt { color: #667085; font-size: .72rem; text-transform: uppercase; }
+.recovery-signals dd { margin: .15rem 0 0; font-weight: 700; }
+.recovery-grid label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 600; }
+.recovery-grid input { min-width: 0; padding: .55rem; border: 1px solid #b9c2d0; border-radius: 8px; font: inherit; }
+.decision { margin-top: .8rem; padding: .7rem; border-left: 4px solid #73809a; background: #f4f6f9; }
+.decision p { margin: .25rem 0 0; }
+.decision-proceed { border-color: #16845b; background: #edf9f4; }
+.decision-caution { border-color: #c38200; background: #fff7df; }
+.decision-review_required { border-color: #ba3a48; background: #fff0f1; }
+.fitness-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1rem; }
+.danger-button { border: 1px solid #ba3a48; border-radius: 9px; padding: .7rem 1rem; color: #9f2635; background: white; font: inherit; font-weight: 650; cursor: pointer; }
+.split-view { display: grid; grid-template-columns: minmax(190px, .7fr) minmax(0, 1.5fr); gap: 1rem; }
+.split-view nav { display: flex; flex-direction: column; gap: .45rem; }
+.split-view nav button { display: grid; gap: .25rem; width: 100%; padding: .7rem; text-align: left; border: 1px solid #d8dee9; border-radius: 9px; background: #fff; cursor: pointer; }
+.split-view nav button.selected { border-color: #445dff; background: #eef1ff; }
+.split-view nav span { color: #667085; font-size: .8rem; }
+.archive-toggle { display: flex; align-items: center; gap: .4rem; }
+.confirmation { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: rgba(18, 24, 38, .56); }
+.confirmation > div { width: min(420px, 100%); padding: 1.25rem; border-radius: 14px; background: white; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+@media (max-width: 720px) { .split-view { grid-template-columns: 1fr; } }

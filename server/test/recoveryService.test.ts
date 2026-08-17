@@ -547,8 +547,8 @@ test("recovery tools stay local and audit only compact metadata", async () => {
       new URL("../../client/src/lib/recoveryRealtimeTools.ts", import.meta.url),
       "utf8",
     );
-    const appSource = readFileSync(
-      new URL("../../client/src/App.tsx", import.meta.url),
+    const instructionsSource = readFileSync(
+      new URL("../src/luna/instructions.ts", import.meta.url),
       "utf8",
     );
 
@@ -558,9 +558,9 @@ test("recovery tools stay local and audit only compact metadata", async () => {
     assert.equal(serialized.includes('"readiness":7'), false);
     assert.equal(serialized.includes('"painLevel":2'), false);
     assert.match(clientSource, /evaluate_workout_readiness/);
-    assert.match(appSource, /Explicit numeric recovery check-ins/);
-    assert.match(appSource, /multi-week exhaustion analysis/);
-    assert.match(appSource, /evaluate_recovery_aware_progression/);
+    assert.match(instructionsSource, /Explicit numeric recovery check-ins/);
+    assert.match(instructionsSource, /RECOVERY_ANALYSIS/);
+    assert.match(instructionsSource, /evaluate_recovery_aware_progression/);
     assert.doesNotMatch(serviceSource, /openai|terra|web research/i);
     assert.doesNotMatch(clientSource, /run_deep_analysis/);
   } finally {

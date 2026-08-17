@@ -767,8 +767,8 @@ test("client operation IDs are stable per logical action and routing stays local
     "log_workout_set",
     input,
   );
-  const appSource = readFileSync(
-    new URL("../../client/src/App.tsx", import.meta.url),
+  const instructionsSource = readFileSync(
+    new URL("../src/luna/instructions.ts", import.meta.url),
     "utf8",
   );
   const bridgeSource = readFileSync(
@@ -781,7 +781,7 @@ test("client operation IDs are stable per logical action and routing stays local
 
   assert.equal(first, duplicate);
   assert.notEqual(first, newAction);
-  assert.ok(appSource.includes("Never use Terra for these actions"));
-  assert.ok(appSource.includes("get_previous_exercise_performance"));
+  assert.ok(instructionsSource.includes("normalized local fitness tools, never Terra"));
+  assert.ok(instructionsSource.includes("get_previous_exercise_performance"));
   assert.equal(bridgeSource.includes("run_deep_analysis"), false);
 });

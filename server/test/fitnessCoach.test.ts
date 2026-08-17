@@ -795,8 +795,8 @@ test("dedicated tool audit omits question and operation ID and failures stay fai
 });
 
 test("client routing and presentation distinguish local, Fitness Coach, and research paths", () => {
-  const appSource = readFileSync(
-    new URL("../../client/src/App.tsx", import.meta.url),
+  const instructionsSource = readFileSync(
+    new URL("../src/luna/instructions.ts", import.meta.url),
     "utf8",
   );
   const realtimeSource = readFileSync(
@@ -808,11 +808,11 @@ test("client routing and presentation distinguish local, Fitness Coach, and rese
     "utf8",
   );
 
-  assert.match(appSource, /"What did I do last time\?" uses get_previous_exercise_performance/);
-  assert.match(appSource, /"Did I earn 75\?" uses evaluate_template_progression/);
-  assert.match(appSource, /"How recovered am I\?" uses evaluate_workout_readiness/);
-  assert.match(appSource, /"Why has incline stalled\?"/);
-  assert.match(appSource, /"What does new research say about X\?" remains run_deep_analysis/);
+  assert.match(instructionsSource, /"What did I do last time\?" uses get_previous_exercise_performance/);
+  assert.match(instructionsSource, /"Did I earn 75\?" uses evaluate_template_progression/);
+  assert.match(instructionsSource, /"How recovered am I\?" uses evaluate_workout_readiness/);
+  assert.match(instructionsSource, /"Why has incline stalled\?" uses run_fitness_coach_analysis/);
+  assert.match(instructionsSource, /"What does current research say about X\?" uses run_deep_analysis with required web research/);
   assert.match(realtimeSource, /name: "run_fitness_coach_analysis"/);
   assert.match(realtimeSource, /responseMode: "failure_only"/);
   assert.match(presentationSource, /Fitness Coach · \(\[A-Z_\]\+\)/);

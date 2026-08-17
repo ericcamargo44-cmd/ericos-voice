@@ -676,6 +676,54 @@ be more conservative than recovery policy but cannot upgrade it. It does not
 diagnose injuries or medical conditions, create medical clearance, or invent a
 hidden recovery/progress score.
 
-Child 8 UI expansion, dashboards/charts, a general text composer, automatic
-program creation/template mutation, Apple Health/Watch ingestion, and combined
-personalized-plus-web fitness research remain deferred.
+Automatic program creation/template mutation, charts, Apple Health/Watch
+ingestion, and combined personalized-plus-web fitness research remain
+deferred.
+
+## Child 8: desktop workout workspace and Luna text
+
+Child 8 adds a compact desktop navigation surface for the assistant, active
+workout, normalized history, templates, import, and persisted analysis. The
+fitness workspace is lazy loaded and calls the existing registered local tools;
+opening or navigating a view never invokes Terra. Legacy workout cards remain
+separate in the Assistant view and are not merged with normalized history.
+
+The active-workout view distinguishes planned snapshots from performed sets,
+including warmup/working/skipped state and RPE/RIR. Recovery shows explicit
+stored numeric signals and the deterministic local decision/reasons. Its form
+updates only fields the user enters. Completion and cancellation require an
+explicit confirmation. Template detail shows snapshotted targets and local
+progression results; only an exact current `INCREASE` recommendation receives
+an apply button, which uses the existing stale-protected operation.
+
+The persistent text composer accepts only bounded natural-language text.
+Provider model, system prompt, tools, context, and web controls remain on the
+server. Voice and text receive the same server-owned Luna instructions and use
+the same registered tool definitions and services. Text tool loops use
+`store=false`, no automatic retry, server-generated operation IDs for writes,
+and hard model/tool-call ceilings. Large workout-like pastes are diverted to
+the existing parse/preview/confirm importer rather than silently sent to Luna.
+Fitness Coach buttons only prefill the composer; a user submit is required
+before any Terra request can occur.
+
+Mobile/iPhone/Watch work, charts, template editing UI, and automatic Terra
+mutations remain deferred. No schema or production-database migration is part
+of Child 8.
+
+General Luna text currently has a 4,000-character input ceiling, a five-model-
+turn ceiling, an eight-tool-call ceiling, disabled provider retries, and
+server-controlled model and tool selection. Child 9 should evaluate a durable
+daily/monthly Luna text usage budget. That ledger is deliberately deferred and
+is not a Child 8 blocker.
+
+The final Child 8 routing is intentionally one stack:
+
+- voice -> Luna;
+- text -> Luna;
+- workout scratchpad -> deterministic importer;
+- local fitness questions -> local engines; and
+- deep personalized fitness questions -> Terra Fitness Coach.
+
+The current gym bridge remains `ChatGPT phone logger -> finalized scratchpad ->
+EricOS importer -> normalized history`. Direct mobile, iPhone, Watch, and Apple
+Health logging remain deferred.
