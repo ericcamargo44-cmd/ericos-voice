@@ -177,7 +177,6 @@ test("run_deep_analysis returns a compact result and audits only safe projection
     });
     assert.deepEqual(JSON.parse(audit.outputJson ?? "null"), {
       ok: true,
-      analysisId: analysis.id,
       status: "succeeded",
       usedWeb: false,
       sourceCount: 0,

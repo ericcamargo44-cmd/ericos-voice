@@ -132,6 +132,7 @@ test("the baseline migration creates a fresh complete schema", () => {
         "workout_template_exercises",
         "workout_template_operations",
         "workout_recovery_operations",
+        "luna_text_runs",
         "__drizzle_migrations",
       ]) {
         assert.ok(tables.includes(table), `${table} must exist`);
@@ -278,6 +279,42 @@ test("the baseline migration creates a fresh complete schema", () => {
 
       assertDatabaseHealthy(database);
     });
+  } finally {
+    temporary.close();
+  }
+});
+
+test("the Luna text ledger enforces operation, status, and non-negative usage constraints", () => {
+  const temporary = createTemporaryAnalysisDatabase();
+  try {
+    const insert = temporary.database.$client.prepare(`
+      INSERT INTO luna_text_runs (
+        id, operation_id, status, model, model_request_count,
+        input_tokens, output_tokens, total_tokens,
+        started_at, created_at, updated_at
+      ) VALUES (?, ?, ?, 'fixture-luna', ?, 0, 0, 0, 1786906800000,
+                1786906800000, 1786906800000)
+    `);
+    insert.run("fixture-luna-run", "fixture-luna-operation", "running", 0);
+    assert.throws(() => insert.run(
+      "fixture-luna-duplicate",
+      "fixture-luna-operation",
+      "running",
+      0,
+    ));
+    assert.throws(() => insert.run(
+      "fixture-luna-invalid-status",
+      "fixture-luna-invalid-status-operation",
+      "invalid",
+      0,
+    ));
+    assert.throws(() => insert.run(
+      "fixture-luna-negative",
+      "fixture-luna-negative-operation",
+      "failed",
+      -1,
+    ));
+    assertDatabaseHealthy(temporary.database.$client);
   } finally {
     temporary.close();
   }
@@ -436,8 +473,8 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
       .get() as { count: number };
 
     assert.deepEqual(secondSchema, firstSchema);
-    assert.equal(firstMigrationCount.count, 5);
-    assert.equal(secondMigrationCount.count, 5);
+    assert.equal(firstMigrationCount.count, 6);
+    assert.equal(secondMigrationCount.count, 6);
 
     temporary.inspect((database) => {
       for (const [table, expectedCount] of [
@@ -454,6 +491,8 @@ test("the Phase 2 migration preserves a populated Phase 1 database", () => {
         ["workout_templates", 0],
         ["workout_template_exercises", 0],
         ["workout_template_operations", 0],
+        ["workout_recovery_operations", 0],
+        ["luna_text_runs", 0],
       ] as const) {
         const count = database
           .prepare(`SELECT COUNT(*) AS count FROM ${table}`)
@@ -572,7 +611,7 @@ test("the Child 4 migration preserves a populated Phase 2 database", () => {
       (temporary.database.$client.prepare(
         "SELECT COUNT(*) AS count FROM __drizzle_migrations",
       ).get() as { count: number }).count,
-      5,
+      6,
     );
 
     for (const [table, expectedCount] of Object.entries(preservedCounts)) {
@@ -837,7 +876,7 @@ test("the Child 5 migration preserves a populated Child 4 database", () => {
   }
 });
 
-test("the Child 6 migration preserves a populated Child 5 database", () => {
+test("the Child 9 migration preserves a populated Child 8 database", () => {
   const temporary = createTemporaryAnalysisDatabase({
     currentSchema: true,
     migrate: false,
@@ -852,6 +891,7 @@ test("the Child 6 migration preserves a populated Child 5 database", () => {
       "20260811225748_rainy_queen_noir",
       "20260816182435_workout_templates",
       "20260816191520_workout_progression_policy",
+      "20260816200203_workout_recovery_operations",
     ]) {
       cpSync(
         join(migrationsFolder, folder),
@@ -963,6 +1003,13 @@ test("the Child 6 migration preserves a populated Child 5 database", () => {
         'completed', 10, 70, 'lb', 1786906800000,
         1786906800000, 1786906800000
       );
+
+      INSERT INTO workout_recovery_operations (
+        operation_id, workout_session_id, request_hash, created_at
+      ) VALUES (
+        'fixture-child8-recovery-operation', 'fixture-child5-session',
+        'fixture-child8-recovery-request-hash', 1786906800000
+      );
     `);
     const preservedTables = [
       "workouts",
@@ -978,6 +1025,7 @@ test("the Child 6 migration preserves a populated Child 5 database", () => {
       "workout_templates",
       "workout_template_exercises",
       "workout_template_operations",
+      "workout_recovery_operations",
     ];
     const preservedCounts = Object.fromEntries(
       preservedTables.map((table) => [
@@ -1018,13 +1066,21 @@ test("the Child 6 migration preserves a populated Child 5 database", () => {
       (temporary.database.$client.prepare(
         "SELECT COUNT(*) AS count FROM __drizzle_migrations",
       ).get() as { count: number }).count,
-      5,
+      6,
     );
     assert.equal(
       (temporary.database.$client.prepare(`
         SELECT COUNT(*) AS count
         FROM __drizzle_migrations
         WHERE name = '20260816200203_workout_recovery_operations'
+      `).get() as { count: number }).count,
+      1,
+    );
+    assert.equal(
+      (temporary.database.$client.prepare(`
+        SELECT COUNT(*) AS count
+        FROM __drizzle_migrations
+        WHERE name = '20260817010552_luna_text_usage'
       `).get() as { count: number }).count,
       1,
     );
@@ -1049,6 +1105,14 @@ test("the Child 6 migration preserves a populated Child 5 database", () => {
     assert.equal(
       (temporary.database.$client.prepare(`
         SELECT COUNT(*) AS count FROM workout_recovery_operations
+      `).get() as { count: number }).count,
+      1,
+    );
+    assert.ok(getTableNames(temporary.database.$client)
+      .includes("luna_text_runs"));
+    assert.equal(
+      (temporary.database.$client.prepare(`
+        SELECT COUNT(*) AS count FROM luna_text_runs
       `).get() as { count: number }).count,
       0,
     );

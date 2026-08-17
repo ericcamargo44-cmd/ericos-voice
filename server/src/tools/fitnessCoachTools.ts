@@ -69,7 +69,6 @@ function auditInput(input: unknown) {
 function auditOutput(output: unknown) {
   const result = output as {
     ok?: boolean;
-    analysisId?: string | null;
     status?: string;
     duplicate?: boolean;
     errorCode?: string;
@@ -78,7 +77,6 @@ function auditOutput(output: unknown) {
 
   return {
     ok: result.ok === true,
-    analysisId: result.analysisId ?? null,
     status: result.status ?? "unknown",
     duplicate: result.duplicate === true,
     ...(result.errorCode ? { errorCode: result.errorCode } : {}),

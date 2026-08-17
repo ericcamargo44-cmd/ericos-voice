@@ -33,6 +33,7 @@ import {
   analysisRuns,
 } from "../src/db/schema.js";
 import {
+  getToolAuditSource,
   isAllowedLocalRequestOrigin,
   validateLocalClientOrigin,
 } from "../src/runtime/localRequestSecurity.js";
@@ -594,6 +595,13 @@ test("loopback origin policy accepts the configured client and rejects remote or
   );
   assert.throws(() => validateLocalClientOrigin("https://attacker.example"));
   assert.throws(() => validateLocalClientOrigin("http://localhost:5173/path"));
+});
+
+test("tool audit source accepts explicit UI calls without relabeling voice calls", () => {
+  assert.equal(getToolAuditSource("ui"), "ui");
+  assert.equal(getToolAuditSource("voice"), "voice");
+  assert.equal(getToolAuditSource("text"), "voice");
+  assert.equal(getToolAuditSource(undefined), "voice");
 });
 
 test("hardening diagnostics contain only bounded operational metadata", async () => {

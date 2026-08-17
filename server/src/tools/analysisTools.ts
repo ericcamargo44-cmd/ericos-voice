@@ -160,7 +160,6 @@ function projectAnalysisAuditInput(input: unknown) {
 function projectAnalysisAuditOutput(output: unknown) {
   const result = output as {
     ok?: boolean;
-    analysisId?: string | null;
     status?: string;
     usedWeb?: boolean;
     sourceCount?: number;
@@ -174,7 +173,6 @@ function projectAnalysisAuditOutput(output: unknown) {
 
   return {
     ok: result.ok === true,
-    analysisId: result.analysisId ?? null,
     status: result.status ?? "unknown",
     usedWeb: result.usedWeb === true,
     sourceCount: result.sourceCount ?? 0,
@@ -201,20 +199,17 @@ function projectAnalysisReadOutput(output: unknown) {
   const result = output as {
     found?: boolean;
     analyses?: unknown[];
-    analysis?: { analysisId?: string; status?: string };
+    analysis?: { status?: string };
   };
 
   if (Array.isArray(result.analyses)) {
     return {
       count: result.analyses.length,
-      analysisIds: result.analyses.map((analysis) =>
-        (analysis as { analysisId?: string }).analysisId ?? null),
     };
   }
 
   return {
     found: result.found === true,
-    analysisId: result.analysis?.analysisId ?? null,
     status: result.analysis?.status ?? null,
   };
 }

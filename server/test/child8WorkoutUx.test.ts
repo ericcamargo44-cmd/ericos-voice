@@ -80,7 +80,10 @@ test("Child 8 UI keeps provider controls server-side and Terra user-triggered", 
   const composer = readFileSync(new URL("../../client/src/components/TextComposer.tsx", import.meta.url), "utf8");
   const workspace = readFileSync(new URL("../../client/src/components/FitnessWorkspace.tsx", import.meta.url), "utf8");
   assert.match(app, /lazy\([\s\S]*FitnessWorkspace/);
-  assert.match(app, /postJson<TextTurnResponse>[\s\S]*\{ text \}/);
+  assert.match(app, /postJson<TextTurnResponse>[\s\S]*\{ text, operationId \}/);
+  assert.match(app, /source: "ui" \| "voice" = "ui"/);
+  assert.match(app, /X-EricOS-Tool-Source": source/);
+  assert.match(app, /callTool\(toolName, input, 8_000, "voice"\)/);
   assert.match(app, /instructions: data\.lunaInstructions/);
   assert.doesNotMatch(app, /You are EricOS, Eric's desktop voice assistant/);
   assert.match(instructions, /Start Push A/);

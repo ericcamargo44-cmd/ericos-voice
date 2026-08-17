@@ -208,6 +208,31 @@ const recentRecordsInputSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
+function legacyWriteAuditInput(input: unknown) {
+  const value = input as Record<string, unknown>;
+  return {
+    hasOperationId: typeof value.operationId === "string",
+    fields: Object.keys(value)
+      .filter((field) => field !== "operationId")
+      .filter((field) => value[field] !== undefined)
+      .sort(),
+  };
+}
+
+function legacyRecordAuditOutput(output: unknown) {
+  const value = output as Record<string, unknown>;
+  return {
+    created: typeof value.id === "string",
+    status: typeof value.status === "string" ? value.status : undefined,
+  };
+}
+
+function legacyListAuditOutput(output: unknown) {
+  return {
+    recordCount: Array.isArray(output) ? output.length : 0,
+  };
+}
+
 const toolRegistry: Record<string, ToolDefinition> = {
   get_today_context: {
     name: "get_today_context",
@@ -220,6 +245,17 @@ const toolRegistry: Record<string, ToolDefinition> = {
     approvalRequired: false,
 
     inputSchema: emptyInputSchema,
+
+    auditInput: () => ({}),
+
+    auditOutput: (output) => ({
+      hasDate: typeof (output as { date?: unknown }).date === "string",
+      priorityCount: Array.isArray(
+        (output as { priorities?: unknown }).priorities,
+      )
+        ? (output as { priorities: unknown[] }).priorities.length
+        : 0,
+    }),
 
     execute: () => {
       const formattedDate = new Intl.DateTimeFormat(
@@ -260,6 +296,12 @@ const toolRegistry: Record<string, ToolDefinition> = {
     approvalRequired: false,
   
     inputSchema: recentRecordsInputSchema,
+
+    auditInput: (input) => ({
+      limit: (input as { limit?: unknown }).limit,
+    }),
+
+    auditOutput: legacyListAuditOutput,
   
     execute: (input) => {
       const parsedInput =
@@ -280,6 +322,10 @@ const toolRegistry: Record<string, ToolDefinition> = {
 
     inputSchema: workoutInputSchema,
 
+    auditInput: legacyWriteAuditInput,
+
+    auditOutput: legacyRecordAuditOutput,
+
     execute: (input) => {
       const parsedInput = workoutInputSchema.parse(input);
 
@@ -298,6 +344,12 @@ const toolRegistry: Record<string, ToolDefinition> = {
     approvalRequired: false,
 
     inputSchema: recentRecordsInputSchema,
+
+    auditInput: (input) => ({
+      limit: (input as { limit?: unknown }).limit,
+    }),
+
+    auditOutput: legacyListAuditOutput,
 
     execute: (input) => {
       const parsedInput =
@@ -319,6 +371,10 @@ const toolRegistry: Record<string, ToolDefinition> = {
 
     inputSchema: projectInputSchema,
 
+    auditInput: legacyWriteAuditInput,
+
+    auditOutput: legacyRecordAuditOutput,
+
     execute: (input) => {
       const parsedInput = projectInputSchema.parse(input);
 
@@ -337,6 +393,12 @@ const toolRegistry: Record<string, ToolDefinition> = {
     approvalRequired: false,
 
     inputSchema: recentRecordsInputSchema,
+
+    auditInput: (input) => ({
+      limit: (input as { limit?: unknown }).limit,
+    }),
+
+    auditOutput: legacyListAuditOutput,
 
     execute: (input) => {
       const parsedInput =

@@ -5,9 +5,15 @@ import { z } from "zod";
 
 import {
   createLunaTextTurnService,
+  getLunaTextRequestShape,
   lunaTextInputSchema,
+  selectLunaTextToolDefinitions,
 } from "../src/luna/textTurn.js";
-import type { ToolDefinition } from "../src/tools/registry.js";
+import type { LunaTextUsageLedger } from "../src/db/lunaTextUsageRepository.js";
+import {
+  listRegisteredToolDefinitions,
+  type ToolDefinition,
+} from "../src/tools/registry.js";
 
 function fakeClient(outputs: Array<Record<string, unknown>>, requests: unknown[]) {
   return {
@@ -22,8 +28,29 @@ function fakeClient(outputs: Array<Record<string, unknown>>, requests: unknown[]
   } as never;
 }
 
+function fakeUsageLedger(
+  events: string[] = [],
+): LunaTextUsageLedger {
+  return {
+    reserve: () => {
+      events.push("reserve");
+      return { state: "reserved", runId: "fixture-luna-run" };
+    },
+    checkTokenBudget: () => {
+      events.push("check-tokens");
+      return null;
+    },
+    recordUsage: () => events.push("record-usage"),
+    complete: () => events.push("complete"),
+    fail: () => events.push("fail"),
+  };
+}
+
 test("text input accepts only bounded natural language", () => {
   assert.equal(lunaTextInputSchema.safeParse({ text: "Hello" }).success, true);
+  assert.equal(lunaTextInputSchema.safeParse({
+    text: "Hello", operationId: "fixture-client-request",
+  }).success, true);
   assert.equal(lunaTextInputSchema.safeParse({ text: "   " }).success, false);
   assert.equal(lunaTextInputSchema.safeParse({ text: "x".repeat(4_001) }).success, false);
   assert.equal(lunaTextInputSchema.safeParse({
@@ -45,6 +72,7 @@ test("direct typed conversation is store-free and server-model controlled", asyn
     tools: [],
     now: () => times.shift()!,
     onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    usageLedger: fakeUsageLedger(),
   });
 
   assert.deepEqual(await run({ text: "Explain the fixture." }), {
@@ -82,6 +110,7 @@ test("provider failures emit only privacy-safe text diagnostics", async () => {
     tools: [],
     now: (() => { const values = [10, 18]; return () => values.shift()!; })(),
     onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    usageLedger: fakeUsageLedger(),
   });
 
   await assert.rejects(run({ text: "Private fixture request." }), providerError);
@@ -140,6 +169,7 @@ test("typed tool loop replays output, injects operation IDs, and returns no raw 
         result: { ok: true, privateFixture: "never returned to the browser" },
       };
     }) as never,
+    usageLedger: fakeUsageLedger(),
   });
 
   const result = await run({ text: "Start a push workout." });
@@ -157,4 +187,96 @@ test("typed tool loop replays output, injects operation IDs, and returns no raw 
   assert.deepEqual(diagnostics.map(({ toolNames, modelRequestCount }) => ({
     toolNames, modelRequestCount,
   })), [{ toolNames: ["start_workout_session"], modelRequestCount: 2 }]);
+});
+
+test("narrow recovery reads expose one canonical tool and ambiguous requests fall back", () => {
+  const recoveryTool: ToolDefinition = {
+    name: "evaluate_workout_readiness",
+    description: "Evaluate current readiness.",
+    access: "read",
+    approvalRequired: false,
+    inputSchema: z.object({}).strict(),
+    execute: () => undefined,
+  };
+  const otherTool: ToolDefinition = {
+    ...recoveryTool,
+    name: "run_fitness_coach_analysis",
+    description: "Run broader coaching analysis.",
+  };
+  const definitions = [recoveryTool, otherTool];
+
+  assert.deepEqual(
+    selectLunaTextToolDefinitions("How recovered am I?", definitions)
+      .map((tool) => tool.name),
+    ["evaluate_workout_readiness"],
+  );
+  assert.deepEqual(
+    selectLunaTextToolDefinitions(
+      "Why has my recovery stalled? Review the program.",
+      definitions,
+    ).map((tool) => tool.name),
+    definitions.map((tool) => tool.name),
+  );
+  assert.deepEqual(
+    selectLunaTextToolDefinitions("Update my recovery notes.", definitions)
+      .map((tool) => tool.name),
+    definitions.map((tool) => tool.name),
+  );
+});
+
+test("request-shape measurement proves recovery schema reduction without estimating tokens", () => {
+  const all = getLunaTextRequestShape("Explain my fitness options.");
+  const recovery = getLunaTextRequestShape("How recovered am I?");
+
+  assert.ok(all.instructionBytes > 0);
+  assert.equal(recovery.instructionBytes, all.instructionBytes);
+  assert.equal(all.toolCount, 38);
+  assert.equal(recovery.toolCount, 1);
+  assert.ok(recovery.toolSchemaBytes < all.toolSchemaBytes / 10);
+  assert.ok(recovery.initialUserInputBytes > 0);
+});
+
+test("representative text routes retain every canonical local and Terra capability", () => {
+  const cases = [
+    ["Start Push A.", "start_workout_from_template"],
+    ["What did I do on incline last time?", "get_previous_exercise_performance"],
+    ["Did I earn 75?", "evaluate_template_progression"],
+    ["How recovered am I?", "evaluate_workout_readiness"],
+    ["Why has incline stalled?", "run_fitness_coach_analysis"],
+    ["Review Push A.", "run_fitness_coach_analysis"],
+    [
+      "What does current research say about lengthened partials?",
+      "run_deep_analysis",
+    ],
+  ] as const;
+  const definitions = listRegisteredToolDefinitions()
+    .filter((definition) => !definition.approvalRequired);
+
+  for (const [text, expectedTool] of cases) {
+    const selected = selectLunaTextToolDefinitions(text, definitions);
+    assert.ok(
+      selected.some((definition) => definition.name === expectedTool),
+      `${text} must retain ${expectedTool}`,
+    );
+  }
+});
+
+test("the text loop reserves before provider use and accounts every model response", async () => {
+  const requests: unknown[] = [];
+  const events: string[] = [];
+  const run = createLunaTextTurnService({
+    client: fakeClient([{
+      output: [], output_text: "Fixture answer.",
+      usage: { input_tokens: 9, output_tokens: 3, total_tokens: 12 },
+    }], requests),
+    model: "fixture-luna",
+    tools: [],
+    usageLedger: fakeUsageLedger(events),
+  });
+
+  await run({ text: "Fixture question.", operationId: "fixture-request" });
+  assert.deepEqual(events, [
+    "reserve", "check-tokens", "record-usage", "complete",
+  ]);
+  assert.equal(requests.length, 1);
 });

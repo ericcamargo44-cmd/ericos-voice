@@ -44,11 +44,18 @@ function serializeForAudit(value: unknown): string {
 }
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && /^[A-Z0-9_]{1,100}$/.test(code)) {
+      return code;
+    }
   }
 
-  return "An unknown tool error occurred.";
+  if (error instanceof Error && error.name) {
+    return error.name.slice(0, 100);
+  }
+
+  return "UNKNOWN_TOOL_ERROR";
 }
 
 function applyAuditProjection(

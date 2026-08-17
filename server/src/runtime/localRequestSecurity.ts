@@ -51,6 +51,12 @@ export function isAllowedLocalRequestOrigin(
   }
 }
 
+export function getToolAuditSource(
+  requestedSource: string | undefined,
+): "ui" | "voice" {
+  return requestedSource === "ui" ? "ui" : "voice";
+}
+
 export function createLocalOriginGuard(
   allowedOrigin: string,
 ): RequestHandler {

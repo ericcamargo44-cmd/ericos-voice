@@ -9,8 +9,20 @@ tests.
 It is a checklist and project-status document. It does
 not control application behavior.
 
-The intelligence architecture and Phase 2 starting point are recorded
-in [`PHASE_1_HANDOFF.md`](./PHASE_1_HANDOFF.md).
+The graduated intelligence architecture is recorded in
+[`PHASE_1_HANDOFF.md`](./PHASE_1_HANDOFF.md). The graduated Fitness Coach V1
+architecture is recorded in
+[`PHASE_2_HANDOFF.md`](./PHASE_2_HANDOFF.md).
+
+## Project status
+
+- **Phase 1 — Intelligence Foundation: GRADUATED**
+- **Phase 2 — Fitness Coach V1: GRADUATED**
+- **Next: Phase 3 — Personal OS / Memory / Daily Context**
+
+Phase 3 has not begun. It must extend the existing Luna, Terra, context,
+tool, SQLite, audit, and usage-control architecture rather than create a
+separate AI stack.
 
 ## Current capabilities
 
@@ -37,6 +49,14 @@ in [`PHASE_1_HANDOFF.md`](./PHASE_1_HANDOFF.md).
 - Structured persisted analysis results and five-item history
 - Lazy-loaded AnalysisPanel with safe Markdown and source links
 - Deterministic Terra failure, idempotency, quota, and recovery behavior
+- Canonical exercise identity and normalized workout sessions, exercises,
+  and individual performed sets
+- Local scratchpad/Gym Logger preview and explicit import confirmation
+- Reusable workout templates with immutable planned-session snapshots
+- Deterministic progression and current-session recovery/readiness policy
+- Advisory, web-off Terra Fitness Coach profiles over bounded local context
+- Six-tab desktop workout workspace with normalized history
+- Durable Luna text usage accounting and recovery-specific tool narrowing
 
 ## Current safety controls
 
@@ -62,6 +82,12 @@ in [`PHASE_1_HANDOFF.md`](./PHASE_1_HANDOFF.md).
   than by a background daemon
 - The HTTP server binds to `127.0.0.1` and browser requests must
   use the configured loopback origin
+- Luna text turns reserve a durable operation before provider use, default to
+  25 daily and 300 monthly runs, and use 250,000 daily and 2,000,000 monthly
+  token circuit breakers in the `America/New_York` calendar
+- A single Luna ledger row accounts for the complete function loop; blocked
+  and duplicate turns make zero provider calls, and stale running rows retain
+  known accounting before normal calendar-window expiry
 
 ## Terra hardening behavior
 
@@ -126,6 +152,8 @@ content.
 - There is no custom long-term memory system yet
 - The grocery, investing, and bike modules are not yet
   implemented
+- Genuine long-history progression and Fitness Coach scenarios remain
+  operational acceptance items until enough real workout history accumulates
 
 ## Later hardening follow-ups
 
@@ -212,3 +240,23 @@ physical desktop wake/Realtime experience:
 - Windows startup works
 - No critical session, wake, echo, or billing-safeguard
   issues remain
+
+Phase 2 Fitness Coach V1 is also complete and graduated. Its graduation
+acceptance established that:
+
+- The normalized schema, importer, templates, immutable snapshots,
+  progression, recovery, and Fitness Coach boundaries pass deterministic
+  regression coverage.
+- A realistic disposable browser workflow, server restart, browser reload,
+  and interrupted active workout preserve authoritative SQLite state.
+- The production Luna recovery fast path exposes only
+  `evaluate_workout_readiness`, materially reduces input cost, and retains
+  correct deterministic behavior without web or Terra.
+- Luna text usage is durably reserved and accounted, privacy-safe audit source
+  labels remain intact, and production fitness contents remain unchanged by
+  the graduation request.
+- No unresolved code-level Phase 2 blocker remains.
+
+First genuine production import/template/progression/recovery and long-history
+coaching scenarios remain non-blocking operational acceptance items documented
+in `PHASE_2_HANDOFF.md`.

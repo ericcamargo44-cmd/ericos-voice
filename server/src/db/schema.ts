@@ -251,6 +251,66 @@ export const analysisSources = sqliteTable(
   ],
 );
 
+export type LunaTextRunStatus =
+  | "running"
+  | "succeeded"
+  | "failed";
+
+export const lunaTextRuns = sqliteTable(
+  "luna_text_runs",
+  {
+    id: text("id").primaryKey(),
+    operationId: text("operation_id").notNull().unique(),
+    status: text("status")
+      .$type<LunaTextRunStatus>()
+      .notNull(),
+    model: text("model").notNull(),
+    modelRequestCount: integer("model_request_count")
+      .notNull()
+      .default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    totalTokens: integer("total_tokens").notNull().default(0),
+    errorCode: text("error_code"),
+    startedAt: integer("started_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    completedAt: integer("completed_at", {
+      mode: "timestamp_ms",
+    }),
+    createdAt: integer("created_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+    updatedAt: integer("updated_at", {
+      mode: "timestamp_ms",
+    }).notNull(),
+  },
+  (table) => [
+    index("luna_text_runs_created_at_idx").on(table.createdAt),
+    index("luna_text_runs_status_idx").on(table.status),
+    check(
+      "luna_text_runs_status_check",
+      sql`${table.status} in ('running', 'succeeded', 'failed')`,
+    ),
+    check(
+      "luna_text_runs_model_request_count_check",
+      sql`${table.modelRequestCount} >= 0`,
+    ),
+    check(
+      "luna_text_runs_input_tokens_check",
+      sql`${table.inputTokens} >= 0`,
+    ),
+    check(
+      "luna_text_runs_output_tokens_check",
+      sql`${table.outputTokens} >= 0`,
+    ),
+    check(
+      "luna_text_runs_total_tokens_check",
+      sql`${table.totalTokens} >= 0`,
+    ),
+  ],
+);
+
 export const exerciseCatalog = sqliteTable(
   "exercise_catalog",
   {

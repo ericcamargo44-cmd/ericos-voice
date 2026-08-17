@@ -301,6 +301,7 @@ async function postJson<T>(
   path: string,
   body: Record<string, unknown>,
   timeoutMs = 8_000,
+  additionalHeaders: Record<string, string> = {},
 ): Promise<T> {
   const response =
     await fetchWithTimeout(
@@ -310,6 +311,7 @@ async function postJson<T>(
         headers: {
           "Content-Type":
             "application/json",
+          ...additionalHeaders,
         },
         body: JSON.stringify(body),
       },
@@ -325,12 +327,14 @@ async function callTool<T>(
   toolName: string,
   input: Record<string, unknown>,
   timeoutMs = 8_000,
+  source: "ui" | "voice" = "ui",
 ): Promise<T> {
   const execution =
     await postJson<ToolExecutionResponse<T>>(
       `/api/tools/${toolName}`,
       input,
       timeoutMs,
+      { "X-EricOS-Tool-Source": source },
     );
 
   return execution.result;
@@ -1595,6 +1599,8 @@ setActiveSkill("Workout Coach");
             {
               limit: limit ?? 3,
             },
+            8_000,
+            "voice",
           );
       
           setRecentWorkouts(workouts.slice(0, 5));
@@ -1615,7 +1621,7 @@ setActiveSkill("Workout Coach");
         cancelWorkoutSessionTool,
       } = createFitnessRealtimeTools({
         callTool: (toolName, input) =>
-          callTool(toolName, input),
+          callTool(toolName, input, 8_000, "voice"),
         getOperationId: (action, input) => {
           const logicalRequestId =
             lastRoutedUserMessageRef.current ??
@@ -1645,7 +1651,7 @@ setActiveSkill("Workout Coach");
         archiveWorkoutTemplateTool,
         startWorkoutFromTemplateTool,
       } = createTemplateRealtimeTools({
-        callTool: (toolName, input) => callTool(toolName, input),
+        callTool: (toolName, input) => callTool(toolName, input, 8_000, "voice"),
         getOperationId: (action, input) => {
           const logicalRequestId =
             lastRoutedUserMessageRef.current ??
@@ -1667,7 +1673,7 @@ setActiveSkill("Workout Coach");
         evaluateWorkoutTemplateProgressionTool,
         applyTemplateProgressionTool,
       } = createProgressionRealtimeTools({
-        callTool: (toolName, input) => callTool(toolName, input),
+        callTool: (toolName, input) => callTool(toolName, input, 8_000, "voice"),
         getOperationId: (action, input) => {
           const logicalRequestId =
             lastRoutedUserMessageRef.current ??
@@ -1688,7 +1694,7 @@ setActiveSkill("Workout Coach");
         evaluateWorkoutReadinessTool,
         evaluateRecoveryAwareProgressionTool,
       } = createRecoveryRealtimeTools({
-        callTool: (toolName, input) => callTool(toolName, input),
+        callTool: (toolName, input) => callTool(toolName, input, 8_000, "voice"),
         getOperationId: (action, input) => {
           const logicalRequestId =
             lastRoutedUserMessageRef.current ??
@@ -1748,6 +1754,7 @@ setActiveSkill("Workout Coach");
             "run_deep_analysis",
             { ...input, operationId },
             terraTimeoutMsRef.current + 5_000,
+            "voice",
           ),
         loadAnalysis: async (analysisId) =>
           (await fetchAnalysisResult(analysisId)).result,
@@ -1759,9 +1766,9 @@ setActiveSkill("Workout Coach");
         normalizeError: getFriendlyErrorMessage,
         recordReadActivity: resetIdleTimer,
         getRecentAnalyses: (limit) =>
-          callTool("get_recent_analyses", { limit }),
+          callTool("get_recent_analyses", { limit }, 8_000, "voice"),
         getAnalysis: (analysisId) =>
-          callTool("get_analysis", { analysisId }),
+          callTool("get_analysis", { analysisId }, 8_000, "voice"),
       });
 
       const runFitnessCoachAnalysisTool =
@@ -1806,6 +1813,7 @@ setActiveSkill("Workout Coach");
               "run_fitness_coach_analysis",
               { ...input, operationId },
               terraTimeoutMsRef.current + 5_000,
+              "voice",
             ),
           loadAnalysis: async (analysisId) =>
             (await fetchAnalysisResult(analysisId)).result,
@@ -2054,6 +2062,7 @@ setActiveSkill("Workout Coach");
   }
 
   async function submitTextTurn(text: string) {
+    const operationId = crypto.randomUUID();
     setTextPending(true);
     setTextError("");
     setMessages((current) => [...current, {
@@ -2063,7 +2072,7 @@ setActiveSkill("Workout Coach");
     try {
       const result = await postJson<TextTurnResponse>(
         "/api/luna/text-turn",
-        { text },
+        { text, operationId },
         75_000,
       );
       setActiveSkill(result.skill);

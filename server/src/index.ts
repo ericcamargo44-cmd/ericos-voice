@@ -7,6 +7,7 @@ import {
   } from "./runtime/realtimeGuard.js";
 import {
   createLocalOriginGuard,
+  getToolAuditSource,
   validateLocalClientOrigin,
 } from "./runtime/localRequestSecurity.js";
 import cors from "cors";
@@ -47,7 +48,12 @@ import {
   listRegisteredTools,
 } from "./tools/registry.js";
 import { lunaInstructions } from "./luna/instructions.js";
-import { lunaTextInputSchema, runLunaTextTurn } from "./luna/textTurn.js";
+import {
+  LunaTextBudgetError,
+  LunaTextDuplicateError,
+  lunaTextInputSchema,
+  runLunaTextTurn,
+} from "./luna/textTurn.js";
 const app = express();
 const wakeWordService =
   new OpenWakeWordService();
@@ -602,7 +608,7 @@ app.get(
         const execution = await executeRegisteredTool(
           toolName,
           request.body,
-          "voice",
+          getToolAuditSource(request.get("X-EricOS-Tool-Source")),
         );
   
         response.status(200).json({
@@ -778,6 +784,21 @@ app.post(
     try {
       response.status(200).json(await runLunaTextTurn(parsed.data));
     } catch (error) {
+      if (error instanceof LunaTextBudgetError) {
+        response.status(429).json({
+          error:
+            "Luna text has reached its local usage limit. Try again after the limit resets.",
+          code: error.violation.code,
+        });
+        return;
+      }
+      if (error instanceof LunaTextDuplicateError) {
+        response.status(409).json({
+          error: "That Luna text request was already submitted.",
+          code: "LUNA_TEXT_DUPLICATE",
+        });
+        return;
+      }
       console.error("Luna text turn failed:",
         error instanceof Error ? error.name : "unknown error");
       response.status(502).json({
